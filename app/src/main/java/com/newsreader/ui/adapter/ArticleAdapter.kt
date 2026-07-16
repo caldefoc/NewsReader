@@ -1,0 +1,111 @@
+package com.newsreader.ui.adapter
+
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageButton
+import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
+import com.newsreader.R
+import com.newsreader.data.model.Article
+import java.text.SimpleDateFormat
+import java.util.*
+
+class ArticleAdapter(
+    private val onItemClick: (Article) -> Unit,
+    private val onFavoriteClick: (Article) -> Unit,
+    private val feedMap: Map<Long, String> = emptyMap()
+) : ListAdapter<Article, ArticleAdapter.ArticleViewHolder>(ArticleDiffCallback()) {
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ArticleViewHolder {
+        val view = LayoutInflater.from(parent.context)
+            .inflate(R.layout.item_article, parent, false)
+        return ArticleViewHolder(view)
+    }
+
+    override fun onBindViewHolder(holder: ArticleViewHolder, position: Int) {
+        holder.bind(getItem(position))
+    }
+
+    inner class ArticleViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val titleTextView: TextView = itemView.findViewById(R.id.articleTitle)
+        private val descriptionTextView: TextView = itemView.findViewById(R.id.articleDescription)
+        private val sourceTextView: TextView = itemView.findViewById(R.id.articleSource)
+        private val dateTextView: TextView = itemView.findViewById(R.id.articleDate)
+        private val favoriteButton: ImageButton = itemView.findViewById(R.id.favoriteButton)
+
+        fun bind(article: Article) {
+            titleTextView.text = article.title
+            // Strip HTML tags from description
+            val cleanDescription = stripHtml(article.description)
+            descriptionTextView.text = cleanDescription.ifEmpty { "No description available" }
+            sourceTextView.text = feedMap[article.feedId] ?: "Unknown"
+            dateTextView.text = formatDate(article.pubDate)
+            
+            // Use star icons with better visual distinction
+            if (article.isFavorite) {
+                favoriteButton.setImageResource(android.R.drawable.btn_star_big_on)
+                favoriteButton.setColorFilter(android.graphics.Color.parseColor("#FFD700")) // Gold color
+            } else {
+                favoriteButton.setImageResource(android.R.drawable.btn_star_big_off)
+                favoriteButton.clearColorFilter()
+            }
+            
+            favoriteButton.setOnClickListener {
+                onFavoriteClick(article)
+            }
+            
+            itemView.setOnClickListener {
+                onItemClick(article)
+            }
+        }
+        
+        private fun stripHtml(html: String): String {
+            return html
+                .replace("<br>", "\n")
+                .replace("<br/>", "\n")
+                .replace("<br />", "\n")
+                .replace("</p>", "\n")
+                .replace(Regex("<.*?>"), "")
+                .replace(Regex("&nbsp;"), " ")
+                .replace(Regex("&quot;"), "\"")
+                .replace(Regex("&amp;"), "&")
+                .replace(Regex("&lt;"), "<")
+                .replace(Regex("&gt;"), ">")
+                .trim()
+        }
+        
+        fun setFeedName(feedName: String) {
+            sourceTextView.text = feedName
+        }
+        
+        private fun formatDate(timestamp: Long): String {
+            val date = Date(timestamp)
+            val now = Date()
+            val diff = now.time - date.time
+            val hours = diff / (60 * 60 * 1000)
+            val days = diff / (24 * 60 * 60 * 1000)
+            
+            return when {
+                hours < 1 -> "Just now"
+                hours == 1L -> "1 hour ago"
+                hours < 24 -> "$hours hours ago"
+                days == 1L -> "Yesterday"
+                days < 7L -> "$days days ago"
+                else -> SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(date)
+            }
+        }
+    }
+
+    class ArticleDiffCallback : DiffUtil.ItemCallback<Article>() {
+        override fun areItemsTheSame(oldItem: Article, newItem: Article): Boolean {
+            return oldItem.id == newItem.id
+        }
+
+        override fun areContentsTheSame(oldItem: Article, newItem: Article): Boolean {
+            return oldItem == newItem
+        }
+    }
+}

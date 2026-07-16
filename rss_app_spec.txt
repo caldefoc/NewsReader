@@ -1,0 +1,197 @@
+Create an RSS reader for Android.
+
+Main screen :
+Left sidebar should show categories. If no categories, show individual feeds.
+Main window should show list of news articles (title + first line/brief description).  Sort articles by date, not by source.  Do not download full article unless the user clicks on it. Clicking on any article should open it in an in-app browser with options to share or open in phone browser.
+
+Clicking on any article should show the full content of that article.  Images and hyperlinks should be enabled.
+Allow filtering of articles by newest/oldest/favourites only/source.
+Include a Refresh option to fetch new items.
+
+Allow the user to mark any article as read or unread or to favourite (star) a particular article or feed.  Also allow sharing of articles to social media, email, etc.
+Allow the user to open any article in phone browser.
+
+Settings should allow the user to add, edit or delete individual feeds. User should also be ale to add, edit or delete Categories and assign rss feeds to those categories.
+Add a dark/light mode toggle.
+Allow for importing/exporting OPML lists.
+Setting for update interval, on start, auto-update, scheduled update (pre-determined time). Setting for wi-fi only update.
+Offline reading - download full articles.
+Enable settings for notifications, notification sound/vibrate.
+
+Cache settings : allow user to clean up read items (select how long to keep read items for, 1 day to 4 weeks or never), have a setting to auto-cleanup read items (same time options), keep favourited items, set a maximum size for image cache.
+
+Settings for individual feeds : retrieve full texts, download all pictures, wifi-only update.
+
+Create a basic About screen.
+
+Avoid dependencies that require most recent Android versions.  App should work on majority of phones.
+
+- - -
+
+I have added in 5 feeds and 1 category, all 5 feeds are in that category ("Music Technology").
+
+The initial fetching of articles is a little strange.  I had to turn off "Auto Update" and then Schedule an update time (1 minute in advance).  There is no way to automatically refresh a feed (I'm not sure if the Refresh/Reload button on top of main screen is working?). It would be good if swiping down on the main screen also triggered a refresh.
+
+On the main screen, perhaps add in a date and time - where it currently says "Unknown" and "Today" for each article.  Could "Unknown" also be changed to show the source (the feed title)?
+
+Dark Mode toggle not working.
+
+Articles are mostly being fetched without any image (can be viewed when opened in phone browser).  One feed is showing images (Sound on Sound) but their article description is displaying HTML code (span class/img) instead of the article text. Clicking on the article, both the image and text display ok.  The HTML code appears in the descriptions for other feeds as well.
+
+Others (Music Radar), display title and a very brief description but no image.
+
+The title is repeated on the article detail screen.  First at the top (ok) then again in large text underneath. The second text could be removed and the description made longer (or be the first paragraph of the article).
+
+Add to Favourites (Star) doesn't seem to do anything.
+
+The FAB (+) button opens the Settings page.  It would be more intuitive if it directly opened the Add Feed dialog.  Also, there is no way to add a new feed to a category. Perhaps add in a section on the Add Feed dialog for Category (list existing categories and Uncategorised)
+
+There is no way to view the list of feeds or the categories.  It would be better if they were displayed along the left sidebar (Category, followed by feeds in category, followed by next category, then uncategorised feeds). Alternatively, have a List Feeds/Manage Feeds option in Settings.  Also for Categories.
+
+The buttons at the top could be made smaller, perhaps all in one line?  Also, none of them seem to work. Text can be shortened (All, Newest, Oldest, Favourites).
+
+Could the icon be changed?  It's currently an exclamation mark.  Something like a newspaper/news icon?
+
+- - -
+
+Feed Source Display is still saying "Unknown" but source displays ok in the article detail .  
+
+Add to Favourites (Star) doesn't do anything. It isn't clear after starring something if it has been favourited or not plus unable to check via the filter buttons.
+
+Tests:
+
+Swipe down - working
++ button - seems to work, I can add feed and I get a message saying "Feed Added". But after refreshing the main feed, I don't see anything from the new feed.  I tried twice, the 2nd feed shows up (Pitchfork) but in the source it says "RSS: News". Other feeds are displaying source ok in the article detail.
+Also, feeds and categories were appearing in the Settings page but after adding the new feed they both disappeared.
+
+Dark Mode - not working
+Article descriptions - HTML is working, they look a lot better
+Dates - times are now being displayed.  One small point on the date/time - some say "1 hours ago", if that could be changed to "1 hour ago" that would be good.  Just for 1 hour, the rest are fine.
+Filter buttons - none seem to be working. Text can be shortened (All, Newest, Oldest, Favourites).
+
+The filter button layout, the app icon (newspaper or news-like icon?) and a list view for feeds/categories (via drop-down if easier?) in the main screen would be good.
+
+- - -
+The app launches successfully and the filter buttons are working and showing visual selection.
+
+One feed (Pitchfork) is still displaying a source of "RSS: News".
+
+Dark mode not working.
+
+Feed and category lists are gone from settings.  The option to add a feed or category is there.
+
+A colour contrast with the stars (favourite) would be useful. They don't change colour if an article is favoutited.  They also all look as if they are selected (in main view and in article detail).
+
+- - -
+
+Settings, Favourites and Filter Buttons all working.
+
+Dark mode still does not work. If I toggle it, it seems like it tries to change but it stays in light mode.
+
+The Pitchfork issue is ok for now, the other remaining issues are more important.
+
+On startup, dark mode is on but the display is light mode.  I switched the display to light mode, closed and restarted.  Then I toggled dark mode on again and it crashed instantly.
+
+It's working now in that it switches between light & dark but the dark theme seems off.  In the main window, there is still a lot of light and in the Settings window it is very dark (see screenshots).
+
+- - -
+
+Would it be very difficult to add in a dropdown to show the categories and feeds on the main screen?  And if, e.g. one feed is selected, the main screen just shows the articles from that feed?
+
+Also changing the app icon to something newspaper-like?
+
+Leave the feed inconsistencies for now, I will test it further and narrow down where it is happening.
+
+- - -
+
+The individual feeds are working, also one category (where I had added feeds already).  The other is saying no articles available but that is because the feeds have not been added to the category.
+
+One issue - if I click on a feed in Settings to edit it, the category does not appear.  It is not possible to add an existing feed to a category.  With other feeds that I gave a category when adding, the category does not appear.
+
+In the main display, where it says "All Feeds", would it be possible to have that on the same line as the filter buttons and just say "Feeds". Perhaps make it a different colour as it's not immediately obvious it's a menu.  It may be a problem on the same line because of the length of some of the feed titles?
+
+- - -
+
+In the Article Detail screen, the bottom share button does not do anything.
+Also in the Article Detail screen, the Star/Favourite button works but it is not clear if the article has been added (the star doesn't change colour and there is no message but the artice is added to favourites).
+
+In the Settings page, could the Feeds and Categories be listed in a drop-down menu to save space?
+Also the Settings headings need to be more distinct. At the moment, they are difficult to see clearly and are in a smaller font than the individual settings.
+
+On the main screen, the feed menu is too unclear.  Could the Category headings be clearly defined (different colour/background/separators?). Individual feeds should appear underneath their Category heading or underneath an "Uncategorised" heading.  But make the Category headings clickable as well (As they currently are, so all articles in that category are displayed).
+
+Could the Feed menu be put on the same line as the filter buttons?  The triangle icon is good, it might work well just on its own.
+
+Is there any way to shorten the title of the feeds?  For example, the FutureMusic feed appears as "Music Technology Archives < FutureMusic the latest news on future music technology DJ gear producing dance music edm and everything electronic" which is too long and breaks the display a bit. If it could be shortened to just "FutureMusic" that would make more sense.  The same with some other feeds, but this maybe could be done manually in Settings?  If the "display title" could be different from the "feed title" that could also solve the Pitchfork issue.
+
+If the article description is very short, e.g. one sentence, is it possible to change that so the first paragraph and image are displayed instead?
+
+- - -
+I imported the feeds manually for now.  The categories have also disappeared and there is no way to add a category.
+
+I exported an OPML file last night but couldn't find it today.  I exported another after re-adding the feeds and I can't find that one either.  Can you check if the OPML export is working and where it is saving to?
+
+Implementing proper database migrations is probably unnecessary for now, depending on how complex it would be?
+
+- - -
+
+OPML export is working now & the file is in Downloads.
+There is no option to add a Category in Settings.  It just says "Categories".  Not clickable.
+Also, can we add in the drop-down menus for both feeds and categories in Settings?  And make the Settings headings more visible.  The separators help but a larger font/bold/different colour would be better.
+
+Also, can we implement the other changes?
+
+- - -
+
+Can the triangle icon in the drop-down menu be centered?  It looks a little off at the moment.
+
+With the feed names, can we have a "display name" as well as the feed title?  E.g., "Latest from MusicRadar in Music-tech" could be shorted to just "MusicRadar".  I can change these in the Settings but they do not stay.  Both the feed and the drop-down menu on the main screen and the article detail screen all use the full title.  Can we add in a field for "Display Name" in the Add & Edit Feed dialogs and use that display name in the rest of the app?
+
+In the Settings screen, can the existing Feeds and Categories be listed in a drop-down menu?  This would help make the Settings page more legible.
+
+On the About screen, can we move all text up to the top?  Or just display it as a pop-up dialog?  Title should be "NewsReader" then followed by "Version 1.0" and the rest.
+Also it says 2024, it should say 2026.
+
+- - -
+The "display name" is working now across all screens.
+
+The triangle icon isn't centred, it's gone to the right of the circle now.  It may be better to display it without the circle.
+
+In the Settings screen, can the existing Feeds and Categories be listed in a drop-down menu?  This would help make the Settings page more legible.
+
+There is no scrollable area in the About screen?  Text is appearing at the bottom.  Not a huge problem but would make more sense at the top.
+
+- - -
+The triangle icon is a lot better now.
+
+The About text is still appearing at the bottom.
+
+There are no bold green section headers in the Settings screen?  Section headers appear in all caps white/black with a separator at the top.  A separator at the top and bottom of the section heading would be good along with a slight background colour change to let them be seen more easily.
+
+I think as more feeds are added, the Settings page is going to appear very messy, so it would be better to implement the drop-down menus.  "Add Feed" is fine as is.  Instead of the flat list of feeds, perhaps have "Edit Feed" followed by a drop-down or expandable/collapsable list of feeds.  So, the user can still select a feed to edit/delete as now.
+
+- - -
+The drop-down menus look a lot better now and are working perfectly.
+
+The About text is at the top now but it is too far up - the first line and part of the 2nd are being cut off by the green header!  Could it be moved down a bit so it is not being cut off? 
+
+In the Settings page, can you add in a separator underneath each section heading?
+
+Also put a section heading "Display" at the very top (before "Dark Mode").
+
+Is it possible to give the section headings a different background colour so they stand out more?
+
+Please ensure you have completed all tasks before compiling.
+
+- - -
+.\gradlew.bat assembleDebug
+
+adb install -r d:\programming\AndroidStudioProjects\NewsReader\app\build\outputs\apk\debug\app-debug.apk
+
+- - -
+
+You've changed preferences.xml to include the "Display" category but this is not appearing in the app.
+
+In Dark Mode, can you change the background colour of the category headers to something less harsh than white?  (pastel/mid colour)
+
+In the About screen, the 2nd line "Version 1.0" should be a smaller size than the heading but bigger than the rest of the text.

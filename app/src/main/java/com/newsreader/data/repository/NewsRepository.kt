@@ -1,0 +1,55 @@
+package com.newsreader.data.repository
+
+import com.newsreader.data.dao.ArticleDao
+import com.newsreader.data.dao.CategoryDao
+import com.newsreader.data.dao.FeedDao
+import com.newsreader.data.model.Article
+import com.newsreader.data.model.Category
+import com.newsreader.data.model.Feed
+import kotlinx.coroutines.flow.Flow
+
+class NewsRepository(
+    private val categoryDao: CategoryDao,
+    private val feedDao: FeedDao,
+    private val articleDao: ArticleDao
+) {
+    // Categories
+    fun getAllCategories(): Flow<List<Category>> = categoryDao.getAllCategories()
+    suspend fun getAllCategoriesSync(): List<Category> = categoryDao.getAllCategoriesSync()
+    suspend fun getCategoryById(id: Long): Category? = categoryDao.getCategoryById(id)
+    suspend fun insertCategory(category: Category): Long = categoryDao.insertCategory(category)
+    suspend fun updateCategory(category: Category) = categoryDao.updateCategory(category)
+    suspend fun deleteCategory(category: Category) = categoryDao.deleteCategory(category)
+    suspend fun getCategoryCount(): Int = categoryDao.getCategoryCount()
+    
+    // Feeds
+    fun getAllFeeds(): Flow<List<Feed>> = feedDao.getAllFeeds()
+    suspend fun getAllFeedsSync(): List<Feed> = feedDao.getAllFeedsSync()
+    fun getFeedsByCategory(categoryId: Long): Flow<List<Feed>> = feedDao.getFeedsByCategory(categoryId)
+    fun getFeedsWithoutCategory(): Flow<List<Feed>> = feedDao.getFeedsWithoutCategory()
+    suspend fun getFeedById(id: Long): Feed? = feedDao.getFeedById(id)
+    suspend fun getFeedByUrl(url: String): Feed? = feedDao.getFeedByUrl(url)
+    suspend fun insertFeed(feed: Feed): Long = feedDao.insertFeed(feed)
+    suspend fun updateFeed(feed: Feed) = feedDao.updateFeed(feed)
+    suspend fun deleteFeed(feed: Feed) = feedDao.deleteFeed(feed)
+    suspend fun updateFeedLastUpdate(feedId: Long, time: Long) = feedDao.updateLastUpdateTime(feedId, time)
+    
+    // Articles
+    fun getAllArticles(): Flow<List<Article>> = articleDao.getAllArticles()
+    fun getAllArticlesOldestFirst(): Flow<List<Article>> = articleDao.getAllArticlesOldestFirst()
+    fun getArticlesByFeed(feedId: Long): Flow<List<Article>> = articleDao.getArticlesByFeed(feedId)
+    fun getArticlesByCategory(categoryId: Long): Flow<List<Article>> = articleDao.getArticlesByCategory(categoryId)
+    fun getArticlesWithoutCategory(): Flow<List<Article>> = articleDao.getArticlesWithoutCategory()
+    fun getFavoriteArticles(): Flow<List<Article>> = articleDao.getFavoriteArticles()
+    fun getUnreadArticles(): Flow<List<Article>> = articleDao.getUnreadArticles()
+    suspend fun getArticleById(id: Long): Article? = articleDao.getArticleById(id)
+    suspend fun getArticleByGuid(guid: String, feedId: Long): Article? = articleDao.getArticleByGuid(guid, feedId)
+    suspend fun insertArticle(article: Article): Long = articleDao.insertArticle(article)
+    suspend fun insertArticles(articles: List<Article>) = articleDao.insertArticles(articles)
+    suspend fun updateArticle(article: Article) = articleDao.updateArticle(article)
+    suspend fun updateReadStatus(id: Long, isRead: Boolean) = articleDao.updateReadStatus(id, isRead)
+    suspend fun updateFavoriteStatus(id: Long, isFavorite: Boolean) = articleDao.updateFavoriteStatus(id, isFavorite)
+    suspend fun updateContent(id: Long, content: String) = articleDao.updateContent(id, content)
+    suspend fun deleteOldReadArticles(cutoffTime: Long) = articleDao.deleteOldReadArticles(cutoffTime)
+    suspend fun getUnreadCount(): Int = articleDao.getUnreadCount()
+}

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">News Reader</string>
+    <string name="menu_refresh">Refresh</string>
+    <string name="menu_settings">Settings</string>
+    <string name="menu_about">About</string>
+    <string name="filter_newest">Newest First</string>
+    <string name="filter_oldest">Oldest First</string>
+    <string name="filter_favorites">Favorites Only</string>
+    <string name="filter_source">By Source</string>
+    <string name="filter_all">All Articles</string>
+    <string name="article_read">Mark as Read</string>
+    <string name="article_unread">Mark as Unread</string>
+    <string name="article_favorite">Add to Favorites</string>
+    <string name="article_unfavorite">Remove from Favorites</string>
+    <string name="share_article">Share Article</string>
+    <string name="open_in_browser">Open in Browser</string>
+    <string name="no_articles">No articles available</string>
+    <string name="no_feeds">No feeds available. Add feeds in Settings.</string>
+    <string name="loading">Loading…</string>
+    <string name="refreshing">Refreshing…</string>
+    <string name="categories">Categories</string>
+    <string name="feeds">Feeds</string>
+    <string name="all_articles">All Articles</string>
+    <string name="favorites">Favorites</string>
+    <string name="unread">Unread</string>
+</resources>

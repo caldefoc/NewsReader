@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+    
+    <PreferenceCategory 
+        app:title="DISPLAY"
+        app:layout="@layout/preference_category_header">
+        <SwitchPreferenceCompat
+            app:key="dark_mode"
+            app:title="Dark Mode"
+            app:summary="Enable dark theme"
+            app:defaultValue="false" />
+    </PreferenceCategory>
+    
+    <PreferenceCategory 
+        app:title="UPDATES"
+        app:layout="@layout/preference_category_header">
+        <ListPreference
+            app:key="update_interval"
+            app:title="Update Interval"
+            app:entries="@array/update_intervals"
+            app:entryValues="@array/update_interval_values"
+            app:defaultValue="3600000" />
+        
+        <SwitchPreferenceCompat
+            app:key="update_on_start"
+            app:title="Update on Start"
+            app:summary="Check for updates when app starts"
+            app:defaultValue="true" />
+        
+        <SwitchPreferenceCompat
+            app:key="auto_update"
+            app:title="Auto Update"
+            app:summary="Automatically check for updates"
+            app:defaultValue="true" />
+        
+        <Preference
+            app:key="scheduled_update_time"
+            app:title="Scheduled Update Time"
+            app:summary="Set time for scheduled updates" />
+        
+        <SwitchPreferenceCompat
+            app:key="wifi_only"
+            app:title="WiFi Only"
+            app:summary="Only update when connected to WiFi"
+            app:defaultValue="false" />
+    </PreferenceCategory>
+    
+    <PreferenceCategory 
+        app:title="NOTIFICATIONS"
+        app:layout="@layout/preference_category_header">
+        <SwitchPreferenceCompat
+            app:key="notifications_enabled"
+            app:title="Enable Notifications"
+            app:summary="Show notifications for new articles"
+            app:defaultValue="true" />
+        
+        <SwitchPreferenceCompat
+            app:key="notification_sound"
+            app:title="Notification Sound"
+            app:summary="Play sound for notifications"
+            app:defaultValue="true"
+            app:dependency="notifications_enabled" />
+        
+        <SwitchPreferenceCompat
+            app:key="notification_vibrate"
+            app:title="Vibrate"
+            app:summary="Vibrate for notifications"
+            app:defaultValue="true"
+            app:dependency="notifications_enabled" />
+    </PreferenceCategory>
+    
+    <PreferenceCategory 
+        app:title="CACHE"
+        app:layout="@layout/preference_category_header">
+        <ListPreference
+            app:key="cache_keep_days"
+            app:title="Keep Read Items"
+            app:entries="@array/cache_keep_options"
+            app:entryValues="@array/cache_keep_values"
+            app:defaultValue="7" />
+        
+        <ListPreference
+            app:key="auto_cleanup_days"
+            app:title="Auto Cleanup"
+            app:entries="@array/cache_keep_options"
+            app:entryValues="@array/cache_keep_values"
+            app:defaultValue="never" />
+        
+        <SwitchPreferenceCompat
+            app:key="keep_favorites"
+            app:title="Keep Favorites"
+            app:summary="Never delete favorited articles"
+            app:defaultValue="true" />
+        
+        <EditTextPreference
+            app:key="image_cache_size"
+            app:title="Image Cache Size (MB)"
+            app:summary="Maximum size for image cache"
+            app:defaultValue="100" />
+        
+        <Preference
+            app:key="clean_cache"
+            app:title="Clean Cache Now"
+            app:summary="Manually clean up read articles" />
+    </PreferenceCategory>
+    
+    <PreferenceCategory 
+        app:title="FEEDS" 
+        app:key="feeds_category"
+        app:layout="@layout/preference_category_header">
+        <Preference
+            app:key="manage_feeds"
+            app:title="Manage Feeds"
+            app:summary="Add, edit, or remove RSS feeds"
+            app:icon="@android:drawable/ic_menu_view" />
+    </PreferenceCategory>
+    
+    <PreferenceCategory 
+        app:title="CATEGORIES" 
+        app:key="categories_category"
+        app:layout="@layout/preference_category_header">
+        <Preference
+            app:key="manage_categories"
+            app:title="Manage Categories"
+            app:summary="Add, edit, or remove categories"
+            app:icon="@android:drawable/ic_menu_sort_by_size" />
+    </PreferenceCategory>
+    
+    <PreferenceCategory 
+        app:title="IMPORT/EXPORT"
+        app:layout="@layout/preference_category_header">
+        <Preference
+            app:key="import_opml"
+            app:title="Import OPML"
+            app:summary="Import feeds from OPML file" />
+        
+        <Preference
+            app:key="export_opml"
+            app:title="Export OPML"
+            app:summary="Export feeds to OPML file" />
+    </PreferenceCategory>
+    
+</PreferenceScreen>

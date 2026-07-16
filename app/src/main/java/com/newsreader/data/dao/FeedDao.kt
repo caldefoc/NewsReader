@@ -1,0 +1,38 @@
+package com.newsreader.data.dao
+
+import androidx.room.*
+import com.newsreader.data.model.Feed
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface FeedDao {
+    @Query("SELECT * FROM feeds ORDER BY name ASC")
+    fun getAllFeeds(): Flow<List<Feed>>
+    
+    @Query("SELECT * FROM feeds ORDER BY name ASC")
+    suspend fun getAllFeedsSync(): List<Feed>
+    
+    @Query("SELECT * FROM feeds WHERE categoryId = :categoryId ORDER BY name ASC")
+    fun getFeedsByCategory(categoryId: Long): Flow<List<Feed>>
+    
+    @Query("SELECT * FROM feeds WHERE categoryId IS NULL ORDER BY name ASC")
+    fun getFeedsWithoutCategory(): Flow<List<Feed>>
+    
+    @Query("SELECT * FROM feeds WHERE id = :id")
+    suspend fun getFeedById(id: Long): Feed?
+    
+    @Query("SELECT * FROM feeds WHERE url = :url")
+    suspend fun getFeedByUrl(url: String): Feed?
+    
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFeed(feed: Feed): Long
+    
+    @Update
+    suspend fun updateFeed(feed: Feed)
+    
+    @Delete
+    suspend fun deleteFeed(feed: Feed)
+    
+    @Query("UPDATE feeds SET lastUpdateTime = :time WHERE id = :feedId")
+    suspend fun updateLastUpdateTime(feedId: Long, time: Long)
+}

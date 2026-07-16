@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/menu_share"
+        android:icon="@android:drawable/ic_menu_share"
+        android:title="@string/share_article"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/menu_open_browser"
+        android:icon="@android:drawable/ic_menu_view"
+        android:title="@string/open_in_browser"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_mark_read"
+        android:title="@string/article_read"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_mark_unread"
+        android:title="@string/article_unread"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_favorite"
+        android:icon="@android:drawable/btn_star_big_off"
+        android:title="@string/article_favorite"
+        app:showAsAction="ifRoom" />
+</menu>
