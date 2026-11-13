@@ -30,8 +30,9 @@ android {
     }
     
     lint {
-        abortOnError false
+        abortOnError true
         checkReleaseBuilds false
+        baseline file("lint-baseline.xml")
     }
     
     compileOptions {
