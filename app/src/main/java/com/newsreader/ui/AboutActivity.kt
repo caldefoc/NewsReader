@@ -3,6 +3,7 @@ package com.newsreader.ui
 import android.os.Bundle
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import com.newsreader.BuildConfig
 import com.newsreader.R
 
 class AboutActivity : AppCompatActivity() {
@@ -13,7 +14,7 @@ class AboutActivity : AppCompatActivity() {
         setupToolbar()
         
         findViewById<TextView>(R.id.titleText).text = "NewsReader"
-        findViewById<TextView>(R.id.versionText).text = "Version 1.0"
+        findViewById<TextView>(R.id.versionText).text = "Version ${BuildConfig.VERSION_NAME}"
         findViewById<TextView>(R.id.aboutText).text = """
             NewsReader is a simple and efficient RSS feed reader for Android.
             
@@ -22,7 +23,6 @@ class AboutActivity : AppCompatActivity() {
             • Organize feeds into categories
             • Mark articles as read/unread
             • Favorite articles for later
-            • Offline reading support
             • Dark mode support
             • OPML import/export
             

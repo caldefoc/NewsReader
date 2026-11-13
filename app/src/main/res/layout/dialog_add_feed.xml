@@ -64,6 +64,7 @@
         android:id="@+id/checkRetrieveFullText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:visibility="gone"
         android:text="Retrieve full article text"
         android:layout_marginTop="12dp" />
 
@@ -71,6 +72,7 @@
         android:id="@+id/checkDownloadAllPictures"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:visibility="gone"
         android:text="Download all pictures" />
 
     <CheckBox

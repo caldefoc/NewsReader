@@ -1,0 +1,145 @@
+package com.newsreader.ui
+
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.Toolbar
+import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.widget.NestedScrollView
+import androidx.preference.Preference
+import androidx.test.core.app.ActivityScenario
+import com.google.android.material.appbar.AppBarLayout
+import com.newsreader.BuildConfig
+import com.newsreader.NewsReaderApplication
+import com.newsreader.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = NewsReaderApplication::class)
+class ReleaseReadinessLayoutTest {
+
+    @Test
+    fun aboutVersionIsDerivedFromBuildConfig() {
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                assertEquals(
+                    "Version ${BuildConfig.VERSION_NAME}",
+                    activity.findViewById<TextView>(R.id.versionText).text.toString()
+                )
+            }
+        }
+
+        val source = File(ABOUT_ACTIVITY_SOURCE).readText()
+        assertTrue(
+            "AboutActivity must read the generated version instead of duplicating it",
+            source.contains("BuildConfig.VERSION_NAME")
+        )
+    }
+
+    @Test
+    fun aboutDoesNotAdvertiseOfflineReading() {
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                assertFalse(
+                    activity.findViewById<TextView>(R.id.aboutText).text.contains(
+                        "Offline reading",
+                        ignoreCase = true
+                    )
+                )
+            }
+        }
+    }
+
+    @Test
+    fun settingsContentIsConstrainedBelowAppBar() {
+        ActivityScenario.launch(SettingsActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                assertContentFillsSpaceBelowAppBar(
+                    activity,
+                    activity.findViewById(R.id.settingsContainer)
+                )
+            }
+        }
+    }
+
+    @Test
+    fun aboutContentIsConstrainedBelowAppBarWithoutMarginHack() {
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val appBar = appBar(activity)
+                val root = appBar.parent as ConstraintLayout
+                val scrollView = root.children().filterIsInstance<NestedScrollView>().single()
+                assertContentFillsSpaceBelowAppBar(activity, scrollView)
+                val contentParams = scrollView.getChildAt(0).layoutParams as ViewGroup.MarginLayoutParams
+                assertEquals(0, contentParams.topMargin)
+            }
+        }
+    }
+
+    @Test
+    fun unsupportedPreferencesAreHidden() {
+        ActivityScenario.launch(SettingsActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val fragment = activity.supportFragmentManager
+                    .findFragmentById(R.id.settingsContainer) as SettingsFragment
+                assertPreferenceHidden(fragment, "image_cache_size")
+                assertPreferenceHidden(fragment, "auto_cleanup_days")
+            }
+        }
+    }
+
+    @Test
+    fun unsupportedPerFeedControlsAreHidden() {
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val view = LayoutInflater.from(activity).inflate(R.layout.dialog_add_feed, null)
+                assertEquals(
+                    View.GONE,
+                    view.findViewById<CheckBox>(R.id.checkRetrieveFullText).visibility
+                )
+                assertEquals(
+                    View.GONE,
+                    view.findViewById<CheckBox>(R.id.checkDownloadAllPictures).visibility
+                )
+            }
+        }
+    }
+
+    private fun assertContentFillsSpaceBelowAppBar(activity: AppCompatActivity, content: View) {
+        val appBar = appBar(activity)
+        assertNotEquals(View.NO_ID, appBar.id)
+        val params = content.layoutParams as ConstraintLayout.LayoutParams
+        assertEquals(appBar.id, params.topToBottom)
+        assertEquals(ConstraintLayout.LayoutParams.PARENT_ID, params.bottomToBottom)
+        assertEquals(0, params.height)
+    }
+
+    private fun appBar(activity: AppCompatActivity): AppBarLayout =
+        activity.findViewById<Toolbar>(R.id.toolbar).parent as AppBarLayout
+
+    private fun assertPreferenceHidden(fragment: SettingsFragment, key: String) {
+        val preference = fragment.findPreference<Preference>(key)
+        assertNotNull(preference)
+        assertFalse(preference!!.isVisible)
+    }
+
+    private fun ViewGroup.children(): Sequence<View> = sequence {
+        for (index in 0 until childCount) yield(getChildAt(index))
+    }
+
+    private companion object {
+        const val ABOUT_ACTIVITY_SOURCE = "src/main/java/com/newsreader/ui/AboutActivity.kt"
+    }
+}

@@ -1,6 +1,6 @@
 # News Reader - Android RSS Reader
 
-A comprehensive RSS feed reader for Android with support for categories, offline reading, dark mode, and more.
+A comprehensive RSS feed reader for Android with support for categories, dark mode, and more.
 
 ## Features
 
@@ -21,8 +21,6 @@ A comprehensive RSS feed reader for Android with support for categories, offline
 - **Update Settings**: 
   - Update interval (15 min to 24 hours)
   - Update on app start
-  - Auto-update
-  - Scheduled updates
   - WiFi-only updates
 - **Notifications**: 
   - Enable/disable notifications
@@ -30,17 +28,12 @@ A comprehensive RSS feed reader for Android with support for categories, offline
   - Vibration settings
 - **Cache Management**:
   - Keep read items (1 day to 4 weeks or never)
-  - Auto-cleanup settings
   - Keep favorited items
-  - Image cache size limit
+  - Manual cleanup of read articles
 - **Feed Settings** (per feed):
-  - Retrieve full text
-  - Download all pictures
   - WiFi-only update
 
 ### Technical Features
-- **Offline Reading**: Download full articles for offline access
-- **Background Sync**: Automatic feed updates in the background
 - **Database**: Room database for local storage
 - **Material Design**: Modern UI following Material Design guidelines
 
@@ -92,7 +85,7 @@ app/
 - Material Components
 - RSS Parser
 - Glide (image loading)
-- WorkManager (background sync)
+- WorkManager (feed operations)
 
 ## License
 
