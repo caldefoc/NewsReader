@@ -16,7 +16,10 @@
     <string name="share_article">Share Article</string>
     <string name="open_in_browser">Open in Browser</string>
     <string name="no_articles">No articles available</string>
-    <string name="no_feeds">No feeds available. Add feeds in Settings.</string>
+    <string name="no_feeds">No feeds available. Tap Add Feed to get started.</string>
+    <string name="add_feed">Add Feed</string>
+    <string name="all_feeds">All Feeds</string>
+    <string name="uncategorized">Uncategorized</string>
     <string name="loading">Loading…</string>
     <string name="refreshing">Refreshing…</string>
     <string name="categories">Categories</string>

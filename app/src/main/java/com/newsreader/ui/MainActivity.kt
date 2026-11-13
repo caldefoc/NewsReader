@@ -8,44 +8,33 @@ import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.drawerlayout.widget.DrawerLayout
+import androidx.lifecycle.AbstractSavedStateViewModelFactory
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.chip.Chip
-import com.google.android.material.navigation.NavigationView
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Article
-import com.newsreader.data.model.Category
-import com.newsreader.data.model.Feed
 import com.newsreader.service.RssSyncService
 import com.newsreader.ui.adapter.ArticleAdapter
+import com.newsreader.ui.main.ArticleListUiState
+import com.newsreader.ui.main.ArticleListViewModel
+import com.newsreader.ui.main.ArticleQuery
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
-    // private lateinit var drawerLayout: DrawerLayout
-    // private lateinit var navigationView: NavigationView
     private lateinit var articleAdapter: ArticleAdapter
+    private lateinit var articleListViewModel: ArticleListViewModel
     private lateinit var repository: com.newsreader.data.repository.NewsRepository
-    
-    private var currentFilter: FilterType = FilterType.ALL
-    private var selectedCategoryId: Long? = null
-    private var selectedFeedId: Long? = null
-    private var sortOrder: SortOrder = SortOrder.NEWEST
-    
+
     private val feedMap = mutableMapOf<Long, String>()
-    
-    private fun getFeedMap(): Map<Long, String> = feedMap.toMap()
-    
-    enum class FilterType {
-        ALL, FAVORITES, UNREAD, CATEGORY, FEED
-    }
-    
-    enum class SortOrder {
-        NEWEST, OLDEST
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Apply dark mode BEFORE super.onCreate()
@@ -64,20 +53,36 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         
         repository = (application as NewsReaderApplication).repository
-        
+        articleListViewModel = ViewModelProvider(
+            this,
+            object : AbstractSavedStateViewModelFactory(this@MainActivity, null) {
+                override fun <T : ViewModel> create(
+                    key: String,
+                    modelClass: Class<T>,
+                    handle: SavedStateHandle
+                ): T {
+                    require(modelClass.isAssignableFrom(ArticleListViewModel::class.java))
+                    @Suppress("UNCHECKED_CAST")
+                    return ArticleListViewModel(repository, handle) as T
+                }
+            }
+        )[ArticleListViewModel::class.java]
+
         setupToolbar()
         setupDrawer()
         setupRecyclerView()
         setupFeedCategorySpinner()
         setupFilters()
         setupFab()
-        loadInitialData()
+        restoreSourceSubtitle()
+        observeArticles()
     }
 
     private fun setupToolbar() {
         val toolbar = findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(false)
+        supportActionBar?.subtitle = getString(R.string.all_feeds)
         // supportActionBar?.setHomeAsUpIndicator(R.drawable.ic_menu)
         
         // drawerLayout = findViewById(R.id.drawerLayout)
@@ -141,43 +146,40 @@ class MainActivity : AppCompatActivity() {
     private fun handleNavigationItemSelected(itemId: Int) {
         when (itemId) {
             R.id.navAllArticles -> {
-                currentFilter = FilterType.ALL
-                selectedCategoryId = null
-                selectedFeedId = null
+                articleListViewModel.setSource(ArticleQuery.Source.All)
+                articleListViewModel.setFilter(ArticleQuery.Filter.ALL)
+                supportActionBar?.subtitle = getString(R.string.all_feeds)
                 // drawerLayout.closeDrawers()
-                loadArticles()
             }
             R.id.navUnread -> {
-                currentFilter = FilterType.UNREAD
-                selectedCategoryId = null
-                selectedFeedId = null
+                articleListViewModel.setSource(ArticleQuery.Source.All)
+                articleListViewModel.setFilter(ArticleQuery.Filter.UNREAD)
+                supportActionBar?.subtitle = getString(R.string.all_feeds)
                 // drawerLayout.closeDrawers()
-                loadArticles()
             }
             R.id.navFavorites -> {
-                currentFilter = FilterType.FAVORITES
-                selectedCategoryId = null
-                selectedFeedId = null
+                articleListViewModel.setSource(ArticleQuery.Source.All)
+                articleListViewModel.setFilter(ArticleQuery.Filter.FAVORITES)
+                supportActionBar?.subtitle = getString(R.string.all_feeds)
                 // drawerLayout.closeDrawers()
-                loadArticles()
             }
             else -> {
                 lifecycleScope.launch {
                     val category = repository.getCategoryById(itemId.toLong())
                     val feed = repository.getFeedById(itemId.toLong())
-                    
-                    if (category != null) {
-                        currentFilter = FilterType.CATEGORY
-                        selectedCategoryId = category.id
-                        selectedFeedId = null
-                    } else if (feed != null) {
-                        currentFilter = FilterType.FEED
-                        selectedCategoryId = null
-                        selectedFeedId = feed.id
+
+                    when {
+                        category != null -> selectSource(
+                            ArticleQuery.Source.Category(category.id),
+                            category.name
+                        )
+                        feed != null -> selectSource(
+                            ArticleQuery.Source.Feed(feed.id),
+                            feed.getEffectiveDisplayName()
+                        )
                     }
-                    
+
                     // drawerLayout.closeDrawers()
-                    loadArticles()
                 }
             }
         }
@@ -186,42 +188,36 @@ class MainActivity : AppCompatActivity() {
     private fun setupRecyclerView() {
         val recyclerView = findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.articlesRecyclerView)
         val swipeRefreshLayout = findViewById<SwipeRefreshLayout>(R.id.swipeRefreshLayout)
-        
-        // Update feed map when feeds change
-        lifecycleScope.launch {
-            repository.getAllFeeds().collect { feeds ->
-                feedMap.clear()
-                feeds.forEach { feed ->
-                    feedMap[feed.id] = feed.getEffectiveDisplayName()
+
+        articleAdapter = ArticleAdapter(
+            onItemClick = { article ->
+                openArticleDetail(article)
+            },
+            onFavoriteClick = { article ->
+                lifecycleScope.launch {
+                    val newFavoriteStatus = !article.isFavorite
+                    repository.updateFavoriteStatus(article.id, newFavoriteStatus)
+                    val message = if (newFavoriteStatus) "Added to favorites" else "Removed from favorites"
+                    android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_SHORT).show()
                 }
-                
-                // Recreate adapter with updated feedMap
-                if (!::articleAdapter.isInitialized) {
-                    articleAdapter = ArticleAdapter(
-                        onItemClick = { article ->
-                            openArticleDetail(article)
-                        },
-                        onFavoriteClick = { article ->
-                            lifecycleScope.launch {
-                                val newFavoriteStatus = !article.isFavorite
-                                repository.updateFavoriteStatus(article.id, newFavoriteStatus)
-                                // Show feedback
-                                val message = if (newFavoriteStatus) "Added to favorites" else "Removed from favorites"
-                                android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        feedMap = feedMap
-                    )
-                    recyclerView.layoutManager = LinearLayoutManager(this@MainActivity)
-                    recyclerView.adapter = articleAdapter
-                } else {
-                    // Just notify adapter of data change
+            },
+            feedMap = feedMap
+        )
+        recyclerView.layoutManager = LinearLayoutManager(this)
+        recyclerView.adapter = articleAdapter
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getAllFeeds().collect { feeds ->
+                    feedMap.clear()
+                    feeds.forEach { feed ->
+                        feedMap[feed.id] = feed.getEffectiveDisplayName()
+                    }
                     articleAdapter.notifyDataSetChanged()
                 }
             }
         }
-        
-        // Setup pull-to-refresh
+
         swipeRefreshLayout.setOnRefreshListener {
             lifecycleScope.launch {
                 RssSyncService.syncAllFeeds(this@MainActivity, repository)
@@ -232,150 +228,176 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupFeedCategorySpinner() {
         val feedSelectorButton = findViewById<android.widget.ImageButton>(R.id.feedSelectorButton)
-        
+
         lifecycleScope.launch {
-            // Collect categories and feeds
-            repository.getAllFeeds().collect { feeds ->
-                val categories = repository.getAllCategoriesSync()
-                
-                // Update button click listener
-                feedSelectorButton.setOnClickListener { view ->
-                    val popup = android.widget.PopupMenu(this@MainActivity, view)
-                    
-                    // Build menu with better hierarchy
-                    popup.menu.add(0, -1, 0, "═══ All Feeds ═══")
-                    
-                    // Add categories with their feeds as sub-items
-                    var menuPosition = 1
-                    categories.forEachIndexed { catIndex, category ->
-                        // Add category header
-                        val categoryItem = popup.menu.add(1, catIndex, menuPosition++, "▼ ${category.name}")
-                        categoryItem.setOnMenuItemClickListener {
-                            currentFilter = FilterType.CATEGORY
-                            selectedCategoryId = category.id
-                            selectedFeedId = null
-                            loadArticles()
-                            true
-                        }
-                        
-                        // Add feeds in this category
-                        val categoryFeeds = feeds.filter { it.categoryId == category.id }
-                        categoryFeeds.forEach { feed ->
-                            val feedItem = popup.menu.add(2, 1000 + feed.id.toInt(), menuPosition++, "    • ${feed.getEffectiveDisplayName()}")
-                            feedItem.setOnMenuItemClickListener {
-                                currentFilter = FilterType.FEED
-                                selectedCategoryId = null
-                                selectedFeedId = feed.id
-                                loadArticles()
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getAllFeeds().collect { feeds ->
+                    val categories = repository.getAllCategoriesSync()
+
+                    feedSelectorButton.setOnClickListener { view ->
+                        val popup = android.widget.PopupMenu(this@MainActivity, view)
+
+                        popup.menu.add(0, -1, 0, getString(R.string.all_feeds))
+                            .setOnMenuItemClickListener {
+                                selectSource(ArticleQuery.Source.All, getString(R.string.all_feeds))
                                 true
                             }
-                        }
-                    }
-                    
-                    // Add uncategorized feeds
-                    val uncategorizedFeeds = feeds.filter { it.categoryId == null }
-                    if (uncategorizedFeeds.isNotEmpty()) {
-                        popup.menu.add(3, -2, menuPosition++, "▼ Uncategorised")
-                        uncategorizedFeeds.forEach { feed ->
-                            val feedItem = popup.menu.add(4, 2000 + feed.id.toInt(), menuPosition++, "    • ${feed.getEffectiveDisplayName()}")
-                            feedItem.setOnMenuItemClickListener {
-                                currentFilter = FilterType.FEED
-                                selectedCategoryId = null
-                                selectedFeedId = feed.id
-                                loadArticles()
+
+                        var menuPosition = 1
+                        categories.forEachIndexed { catIndex, category ->
+                            val categoryItem = popup.menu.add(1, catIndex, menuPosition++, "▼ ${category.name}")
+                            categoryItem.setOnMenuItemClickListener {
+                                selectSource(ArticleQuery.Source.Category(category.id), category.name)
                                 true
                             }
+
+                            val categoryFeeds = feeds.filter { it.categoryId == category.id }
+                            categoryFeeds.forEach { feed ->
+                                val feedItem = popup.menu.add(2, 1000 + feed.id.toInt(), menuPosition++, "    • ${feed.getEffectiveDisplayName()}")
+                                feedItem.setOnMenuItemClickListener {
+                                    selectSource(
+                                        ArticleQuery.Source.Feed(feed.id),
+                                        feed.getEffectiveDisplayName()
+                                    )
+                                    true
+                                }
+                            }
                         }
+
+                        val uncategorizedFeeds = feeds.filter { it.categoryId == null }
+                        if (uncategorizedFeeds.isNotEmpty()) {
+                            popup.menu.add(3, -2, menuPosition++, "▼ ${getString(R.string.uncategorized)}")
+                                .setOnMenuItemClickListener {
+                                    selectSource(
+                                        ArticleQuery.Source.Uncategorized,
+                                        getString(R.string.uncategorized)
+                                    )
+                                    true
+                                }
+                            uncategorizedFeeds.forEach { feed ->
+                                val feedItem = popup.menu.add(4, 2000 + feed.id.toInt(), menuPosition++, "    • ${feed.getEffectiveDisplayName()}")
+                                feedItem.setOnMenuItemClickListener {
+                                    selectSource(
+                                        ArticleQuery.Source.Feed(feed.id),
+                                        feed.getEffectiveDisplayName()
+                                    )
+                                    true
+                                }
+                            }
+                        }
+
+                        popup.show()
                     }
-                    
-                    popup.show()
                 }
             }
         }
     }
 
     private fun setupFilters() {
-        findViewById<Chip>(R.id.filterAll).setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                currentFilter = FilterType.ALL
-                sortOrder = SortOrder.NEWEST
-                loadArticles()
-            }
+        val filterAll = findViewById<Chip>(R.id.filterAll)
+        val filterUnread = findViewById<Chip>(R.id.filterUnread)
+        val filterFavorites = findViewById<Chip>(R.id.filterFavorites)
+        val filterNewest = findViewById<Chip>(R.id.filterNewest)
+        val filterOldest = findViewById<Chip>(R.id.filterOldest)
+        val restoredQuery = articleListViewModel.query.value
+
+        when (restoredQuery.filter) {
+            ArticleQuery.Filter.ALL -> filterAll.isChecked = true
+            ArticleQuery.Filter.UNREAD -> filterUnread.isChecked = true
+            ArticleQuery.Filter.FAVORITES -> filterFavorites.isChecked = true
         }
-        
-        findViewById<Chip>(R.id.filterNewest).setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                currentFilter = FilterType.ALL
-                sortOrder = SortOrder.NEWEST
-                loadArticles()
-            }
+        if (restoredQuery.newestFirst) {
+            filterNewest.isChecked = true
+        } else {
+            filterOldest.isChecked = true
         }
-        
-        findViewById<Chip>(R.id.filterOldest).setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                currentFilter = FilterType.ALL
-                sortOrder = SortOrder.OLDEST
-                loadArticles()
-            }
+
+        filterAll.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) articleListViewModel.setFilter(ArticleQuery.Filter.ALL)
         }
-        
-        findViewById<Chip>(R.id.filterFavorites).setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                currentFilter = FilterType.FAVORITES
-                loadArticles()
-            }
+        filterUnread.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) articleListViewModel.setFilter(ArticleQuery.Filter.UNREAD)
+        }
+        filterFavorites.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) articleListViewModel.setFilter(ArticleQuery.Filter.FAVORITES)
+        }
+        filterNewest.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) articleListViewModel.setNewestFirst(true)
+        }
+        filterOldest.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) articleListViewModel.setNewestFirst(false)
         }
     }
 
     private fun setupFab() {
+        val addFeedListener = View.OnClickListener {
+            val dialog = com.newsreader.ui.dialog.AddFeedDialog()
+            dialog.show(supportFragmentManager, "AddFeedDialog")
+        }
         findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.fabAddFeed)
-            .setOnClickListener {
-                // Open Add Feed Dialog directly
-                val dialog = com.newsreader.ui.dialog.AddFeedDialog()
-                dialog.show(supportFragmentManager, "AddFeedDialog")
+            .setOnClickListener(addFeedListener)
+        findViewById<View>(R.id.emptyStateAction).setOnClickListener(addFeedListener)
+    }
+
+    private fun selectSource(source: ArticleQuery.Source, title: String) {
+        articleListViewModel.setSource(source)
+        supportActionBar?.subtitle = title
+    }
+
+    private fun restoreSourceSubtitle() {
+        val source = articleListViewModel.query.value.source
+        when (source) {
+            ArticleQuery.Source.All -> supportActionBar?.subtitle = getString(R.string.all_feeds)
+            ArticleQuery.Source.Uncategorized -> {
+                supportActionBar?.subtitle = getString(R.string.uncategorized)
             }
+            is ArticleQuery.Source.Feed -> lifecycleScope.launch {
+                val title = repository.getFeedById(source.id)?.getEffectiveDisplayName()
+                    ?: getString(R.string.feeds)
+                if (articleListViewModel.query.value.source == source) {
+                    supportActionBar?.subtitle = title
+                }
+            }
+            is ArticleQuery.Source.Category -> lifecycleScope.launch {
+                val title = repository.getCategoryById(source.id)?.name
+                    ?: getString(R.string.categories)
+                if (articleListViewModel.query.value.source == source) {
+                    supportActionBar?.subtitle = title
+                }
+            }
+        }
     }
 
-    private fun loadInitialData() {
-        loadArticles()
-    }
-
-    private fun loadArticles() {
-        if (!::articleAdapter.isInitialized) return
-        
+    private fun observeArticles() {
+        val emptyText = findViewById<TextView>(R.id.emptyStateText)
+        val emptyAction = findViewById<View>(R.id.emptyStateAction)
         lifecycleScope.launch {
-            val articleFlow = when (currentFilter) {
-                FilterType.ALL -> {
-                    if (sortOrder == SortOrder.NEWEST) repository.getAllArticles()
-                    else repository.getAllArticlesOldestFirst()
-                }
-                FilterType.FAVORITES -> repository.getFavoriteArticles()
-                FilterType.UNREAD -> repository.getUnreadArticles()
-                FilterType.CATEGORY -> {
-                    selectedCategoryId?.let { repository.getArticlesByCategory(it) }
-                        ?: repository.getAllArticles()
-                }
-                FilterType.FEED -> {
-                    selectedFeedId?.let { repository.getArticlesByFeed(it) }
-                        ?: repository.getAllArticles()
-                }
-            }
-            
-            articleFlow.collectLatest { articles ->
-                if (::articleAdapter.isInitialized) {
-                    articleAdapter.submitList(articles)
-                }
-                val emptyText = findViewById<TextView>(R.id.emptyStateText)
-                if (articles.isEmpty()) {
-                    emptyText.visibility = View.VISIBLE
-                    val feedCount = repository.getAllFeedsSync().size
-                    if (feedCount == 0) {
-                        emptyText.text = getString(R.string.no_feeds)
-                    } else {
-                        emptyText.text = getString(R.string.no_articles)
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                articleListViewModel.uiState.collectLatest { state ->
+                    when (state) {
+                        ArticleListUiState.Loading -> {
+                            emptyText.setText(R.string.loading)
+                            emptyText.visibility = View.VISIBLE
+                            emptyAction.visibility = View.GONE
+                        }
+                        ArticleListUiState.Empty -> {
+                            articleAdapter.submitList(emptyList())
+                            emptyText.visibility = View.VISIBLE
+                            emptyAction.visibility = View.VISIBLE
+                            emptyText.setText(
+                                if (repository.getAllFeedsSync().isEmpty()) {
+                                    R.string.no_feeds
+                                } else {
+                                    R.string.no_articles
+                                }
+                            )
+                        }
+                        is ArticleListUiState.Content -> {
+                            articleAdapter.submitList(state.articles)
+                            emptyText.visibility = View.GONE
+                            emptyAction.visibility = View.GONE
+                        }
                     }
-                } else {
-                    emptyText.visibility = View.GONE
                 }
             }
         }
@@ -423,9 +445,6 @@ class MainActivity : AppCompatActivity() {
     
     override fun onResume() {
         super.onResume()
-        if (::articleAdapter.isInitialized) {
-            loadArticles()
-        }
         updateNavigationMenu()
     }
 }
