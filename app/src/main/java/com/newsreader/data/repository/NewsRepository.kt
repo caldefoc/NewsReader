@@ -36,6 +36,13 @@ class NewsRepository(
     suspend fun insertFeed(feed: Feed): Long = feedDao.insertFeed(feed)
     suspend fun insertFeedForAddRequest(feed: Feed): Long = feedDao.insertFeedForAddRequest(feed)
     suspend fun updateFeed(feed: Feed) = feedDao.updateFeed(feed)
+    suspend fun updateFeedSyncMetadata(
+        feedId: Long,
+        previousName: String,
+        fetchedName: String,
+        description: String,
+        lastUpdateTime: Long
+    ) = feedDao.updateSyncMetadata(feedId, previousName, fetchedName, description, lastUpdateTime)
     suspend fun deleteFeed(feed: Feed) = feedDao.deleteFeed(feed)
     suspend fun updateFeedLastUpdate(feedId: Long, time: Long) = feedDao.updateLastUpdateTime(feedId, time)
     

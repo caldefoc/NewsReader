@@ -50,6 +50,11 @@ class AddCategoryDialog : DialogFragment() {
         pendingOperationId?.let(::resumeCategorySave)
     }
 
+    override fun onResume() {
+        super.onResume()
+        pendingOperationId?.let(::resumeCategorySave)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingOperationId?.let { outState.putString(STATE_PENDING_OPERATION_ID, it.toString()) }
@@ -99,7 +104,10 @@ class AddCategoryDialog : DialogFragment() {
     }
 
     private fun completeSave(operationId: UUID, categoryId: Long) {
-        if (!canConsumeResult(operationId)) return
+        if (!canConsumeResult(operationId)) {
+            if (pendingOperationId == operationId) consumingOperationId = null
+            return
+        }
         mutations.clearOperation(operationId)
         pendingOperationId = null
         consumingOperationId = null
@@ -111,7 +119,10 @@ class AddCategoryDialog : DialogFragment() {
     }
 
     private fun showSaveError(operationId: UUID, error: Exception) {
-        if (!canConsumeResult(operationId)) return
+        if (!canConsumeResult(operationId)) {
+            if (pendingOperationId == operationId) consumingOperationId = null
+            return
+        }
         mutations.clearOperation(operationId)
         pendingOperationId = null
         consumingOperationId = null
@@ -125,7 +136,8 @@ class AddCategoryDialog : DialogFragment() {
 
     private fun canConsumeResult(operationId: UUID): Boolean =
         pendingOperationId == operationId && isAdded && dialog != null &&
-            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !parentFragmentManager.isStateSaved
 
     private fun cancelPendingOperation() {
         pendingOperationId?.let(mutations::cancelOperation)

@@ -83,6 +83,11 @@ class AddFeedDialog : DialogFragment() {
         resumePendingSave()
     }
 
+    override fun onResume() {
+        super.onResume()
+        resumePendingSave()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingWorkId?.let { outState.putString(STATE_PENDING_WORK_ID, it.toString()) }
@@ -248,7 +253,13 @@ class AddFeedDialog : DialogFragment() {
     }
 
     private fun completeSave(workId: UUID, feedId: Long) {
-        if (!canConsumeResult(workId)) return
+        if (!canConsumeResult(workId)) {
+            if (pendingWorkId == workId) {
+                observedWorkId = null
+                recoveringWorkId = null
+            }
+            return
+        }
         pendingWorkId = null
         observedWorkId = null
         recoveringWorkId = null
@@ -262,7 +273,13 @@ class AddFeedDialog : DialogFragment() {
     }
 
     private fun showSaveError(workId: UUID, message: String) {
-        if (!canConsumeResult(workId)) return
+        if (!canConsumeResult(workId)) {
+            if (pendingWorkId == workId) {
+                observedWorkId = null
+                recoveringWorkId = null
+            }
+            return
+        }
         pendingWorkId = null
         enqueueCompleted = false
         enqueuingWorkId = null
@@ -274,7 +291,8 @@ class AddFeedDialog : DialogFragment() {
 
     private fun canConsumeResult(workId: UUID): Boolean =
         pendingWorkId == workId && isAdded && dialog != null &&
-            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !parentFragmentManager.isStateSaved
 
     private fun cancelPendingSave() {
         pendingWorkId?.let { workId ->

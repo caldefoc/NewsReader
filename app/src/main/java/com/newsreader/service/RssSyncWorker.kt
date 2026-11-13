@@ -61,12 +61,12 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val (parsedFeed, articles) = RssParser().parseFeed(feed.url, feed.id)
         if (parsedFeed == null) return Result.failure()
 
-        repository.updateFeed(
-            feed.copy(
-                name = parsedFeed.name,
-                description = parsedFeed.description,
-                lastUpdateTime = System.currentTimeMillis()
-            )
+        repository.updateFeedSyncMetadata(
+            feedId = feed.id,
+            previousName = feed.name,
+            fetchedName = parsedFeed.name,
+            description = parsedFeed.description,
+            lastUpdateTime = System.currentTimeMillis()
         )
         var newArticleCount = 0
         articles.forEach { article ->

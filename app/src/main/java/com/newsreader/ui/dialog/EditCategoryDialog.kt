@@ -28,6 +28,7 @@ class EditCategoryDialog : DialogFragment() {
     private var pendingOperation: String? = null
     private var pendingOperationId: UUID? = null
     private var consumingOperationId: UUID? = null
+    private var missingEntity = false
     private lateinit var nameEdit: EditText
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -61,6 +62,13 @@ class EditCategoryDialog : DialogFragment() {
             isEnabled = pendingOperationId == null
             setOnClickListener { showDeleteConfirmation() }
         }
+        dismissMissingEntity()
+        resumePendingOperation()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        dismissMissingEntity()
         resumePendingOperation()
     }
 
@@ -82,9 +90,11 @@ class EditCategoryDialog : DialogFragment() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 val currentCategory = repository.getCategoryById(categoryId)
                 if (currentCategory == null) {
-                    if (isAdded && dialog != null) dismiss()
+                    missingEntity = true
+                    dismissMissingEntity()
                     return@repeatOnLifecycle
                 }
+                missingEntity = false
                 category = currentCategory
                 if (populateControls) {
                     nameEdit.setText(currentCategory.name)
@@ -168,7 +178,10 @@ class EditCategoryDialog : DialogFragment() {
     }
 
     private fun completeMutation(operationId: UUID, categoryId: Long, deleted: Boolean) {
-        if (!canConsumeResult(operationId)) return
+        if (!canConsumeResult(operationId)) {
+            if (pendingOperationId == operationId) consumingOperationId = null
+            return
+        }
         mutations.clearOperation(operationId)
         pendingOperation = null
         pendingOperationId = null
@@ -181,7 +194,10 @@ class EditCategoryDialog : DialogFragment() {
     }
 
     private fun showMutationError(operationId: UUID, error: Exception) {
-        if (!canConsumeResult(operationId)) return
+        if (!canConsumeResult(operationId)) {
+            if (pendingOperationId == operationId) consumingOperationId = null
+            return
+        }
         mutations.clearOperation(operationId)
         pendingOperation = null
         pendingOperationId = null
@@ -191,9 +207,18 @@ class EditCategoryDialog : DialogFragment() {
         Toast.makeText(requireContext(), "Unable to save category: ${error.message}", Toast.LENGTH_LONG).show()
     }
 
+    private fun dismissMissingEntity() {
+        if (!missingEntity || !canDismiss()) return
+        missingEntity = false
+        dismiss()
+    }
+
     private fun canConsumeResult(operationId: UUID): Boolean =
-        pendingOperationId == operationId && isAdded && dialog != null &&
-            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        pendingOperationId == operationId && canDismiss()
+
+    private fun canDismiss(): Boolean =
+        isAdded && dialog != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !parentFragmentManager.isStateSaved
 
     private fun cancelPendingOperation() {
         pendingOperationId?.let(mutations::cancelOperation)

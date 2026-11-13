@@ -87,7 +87,7 @@ class RssSyncServiceTest {
         coEvery { repository.getAllFeedsSync() } returns feeds
         coEvery { repository.getArticleByGuid(any(), any()) } returns null
         coEvery { repository.insertArticle(any()) } returns 1L
-        coEvery { repository.updateFeed(any()) } just Runs
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) } just Runs
         coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
 
         val mockParser = mockk<RssParser>()
@@ -117,7 +117,7 @@ class RssSyncServiceTest {
 
         coEvery { repository.getArticleByGuid("new-guid", 1L) } returns null
         coEvery { repository.insertArticle(any()) } returns 1L
-        coEvery { repository.updateFeed(any()) } just Runs
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) } just Runs
         coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
 
         val original = installMockParser(mockParser)
@@ -141,7 +141,7 @@ class RssSyncServiceTest {
         )
 
         coEvery { repository.getArticleByGuid("existing-guid", 1L) } returns existingArticle
-        coEvery { repository.updateFeed(any()) } just Runs
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) } just Runs
         coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
 
         val original = installMockParser(mockParser)
@@ -171,7 +171,7 @@ class RssSyncServiceTest {
 
         RssSyncService.syncAllFeeds(context, repository)
 
-        coVerify(exactly = 0) { repository.updateFeed(any()) }
+        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -181,7 +181,7 @@ class RssSyncServiceTest {
 
         RssSyncService.syncFeed(feed, repository, context)
 
-        coVerify(exactly = 0) { repository.updateFeed(any()) }
+        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -212,7 +212,7 @@ class RssSyncServiceTest {
         try {
             RssSyncService.syncFeed(feed, repository, context)
 
-            coVerify(exactly = 0) { repository.updateFeed(any()) }
+            coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) }
             coVerify(exactly = 1) { repository.updateFeedLastUpdate(1L, any()) }
         } finally {
             restoreParser(original)
@@ -225,7 +225,7 @@ class RssSyncServiceTest {
 
         RssSyncService.syncAllFeeds(context, repository)
 
-        coVerify(exactly = 0) { repository.updateFeed(any()) }
+        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -238,14 +238,22 @@ class RssSyncServiceTest {
             emptyList()
         )
 
-        coEvery { repository.updateFeed(any()) } just Runs
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) } just Runs
         coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
 
         val original = installMockParser(mockParser)
         try {
             RssSyncService.syncFeed(feed, repository, context)
 
-            coVerify { repository.updateFeed(match { it.name == "New Name" && it.description == "Updated" }) }
+            coVerify {
+                repository.updateFeedSyncMetadata(
+                    feedId = 1L,
+                    previousName = "Old Name",
+                    fetchedName = "New Name",
+                    description = "Updated",
+                    lastUpdateTime = any()
+                )
+            }
         } finally {
             restoreParser(original)
         }

@@ -4,10 +4,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.newsreader.NewsReaderApplication
+import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
 import io.mockk.coEvery
 import io.mockk.mockkConstructor
 import io.mockk.unmockkAll
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -68,6 +72,59 @@ class RssSyncWorkerTest {
         assertTrue(result is ListenableWorker.Result.Failure)
         val savedFeed = application.repository.getFeedByAddRequestId(request.id.toString())!!
         assertEquals(savedFeed.id, result.outputData.getLong(RssSyncWorker.EXTRA_FEED_ID, -1L))
+    }
+
+    @Test
+    fun editsMadeWhileParsingIsBlockedSurviveSyncCompletion() = runBlocking {
+        val parsingStarted = CompletableDeferred<Unit>()
+        val finishParsing = CompletableDeferred<Unit>()
+        coEvery { anyConstructed<RssParser>().parseFeed(any(), any()) } coAnswers {
+            parsingStarted.complete(Unit)
+            finishParsing.await()
+            Pair(
+                Feed(
+                    name = "Fetched name",
+                    url = "https://example.com/original.xml",
+                    description = "Fetched description"
+                ),
+                emptyList()
+            )
+        }
+        val request = RssSyncWorker.createAddFeedRequest(
+            Feed(name = "Original name", url = "https://example.com/original.xml")
+        )
+
+        val result = async(Dispatchers.IO) {
+            worker(request.workSpec.input, request.id.toString()).doWork()
+        }
+        parsingStarted.await()
+        val inserted = application.repository.getFeedByAddRequestId(request.id.toString())!!
+        val categoryId = application.repository.insertCategory(Category(name = "Edited category"))
+        val edited = inserted.copy(
+            name = "User-edited name",
+            displayName = "User-edited display name",
+            url = "https://example.com/edited.xml",
+            categoryId = categoryId,
+            isFavorite = true,
+            retrieveFullText = true,
+            downloadAllPictures = true,
+            wifiOnly = true
+        )
+        application.repository.updateFeed(edited)
+        finishParsing.complete(Unit)
+
+        assertTrue(result.await() is ListenableWorker.Result.Success)
+        val saved = application.repository.getFeedById(inserted.id)!!
+        assertEquals(edited.name, saved.name)
+        assertEquals(edited.displayName, saved.displayName)
+        assertEquals(edited.url, saved.url)
+        assertEquals(edited.categoryId, saved.categoryId)
+        assertEquals(edited.isFavorite, saved.isFavorite)
+        assertEquals(edited.retrieveFullText, saved.retrieveFullText)
+        assertEquals(edited.downloadAllPictures, saved.downloadAllPictures)
+        assertEquals(edited.wifiOnly, saved.wifiOnly)
+        assertEquals("Fetched description", saved.description)
+        assertTrue(saved.lastUpdateTime > 0L)
     }
 
     @Test

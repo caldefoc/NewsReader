@@ -53,12 +53,13 @@ object RssSyncService {
             val (parsedFeed, articles) = parser.parseFeed(feed.url, feed.id)
             
             parsedFeed?.let {
-                val updatedFeed = feed.copy(
-                    name = it.name,
+                repository.updateFeedSyncMetadata(
+                    feedId = feed.id,
+                    previousName = feed.name,
+                    fetchedName = it.name,
                     description = it.description,
                     lastUpdateTime = System.currentTimeMillis()
                 )
-                repository.updateFeed(updatedFeed)
             }
             
             var newArticleCount = 0

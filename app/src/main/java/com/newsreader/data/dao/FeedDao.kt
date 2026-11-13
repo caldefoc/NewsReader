@@ -42,6 +42,23 @@ interface FeedDao {
     
     @Update
     suspend fun updateFeed(feed: Feed)
+
+    @Query(
+        """
+        UPDATE feeds
+        SET name = CASE WHEN name = :previousName THEN :fetchedName ELSE name END,
+            description = :description,
+            lastUpdateTime = :lastUpdateTime
+        WHERE id = :feedId
+        """
+    )
+    suspend fun updateSyncMetadata(
+        feedId: Long,
+        previousName: String,
+        fetchedName: String,
+        description: String,
+        lastUpdateTime: Long
+    )
     
     @Delete
     suspend fun deleteFeed(feed: Feed)
