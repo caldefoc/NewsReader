@@ -1,13 +1,16 @@
 package com.newsreader.ui.dialog
 
 import android.app.Dialog
+import android.content.DialogInterface
 import android.os.Bundle
 import android.view.LayoutInflater
-import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.Spinner
-import android.widget.ArrayAdapter
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.os.bundleOf
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
 import com.newsreader.NewsReaderApplication
@@ -16,43 +19,73 @@ import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
 import kotlinx.coroutines.launch
 
-class EditFeedDialog(
-    private val feed: Feed,
-    private val listener: OnFeedUpdatedListener
-) : DialogFragment() {
-    
-    private lateinit var categories: List<Category>
-    
-    interface OnFeedUpdatedListener {
-        fun onFeedUpdated(feed: Feed)
-        fun onFeedDeleted(feed: Feed) {}
-    }
-    
+class EditFeedDialog : DialogFragment() {
+
+    private var feed: Feed? = null
+    private var categories: List<Category> = emptyList()
+
+    private lateinit var nameEdit: EditText
+    private lateinit var displayNameEdit: EditText
+    private lateinit var urlEdit: EditText
+    private lateinit var categorySpinner: Spinner
+    private lateinit var checkRetrieveFullText: CheckBox
+    private lateinit var checkDownloadAllPictures: CheckBox
+    private lateinit var checkWifiOnly: CheckBox
+
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val view = LayoutInflater.from(context).inflate(R.layout.dialog_add_feed, null)
-        val nameEdit = view.findViewById<EditText>(R.id.feedName)
-        val displayNameEdit = view.findViewById<EditText>(R.id.feedDisplayName)
-        val urlEdit = view.findViewById<EditText>(R.id.feedUrl)
-        val categorySpinner = view.findViewById<Spinner>(R.id.categorySpinner)
-        val checkRetrieveFullText = view.findViewById<android.widget.CheckBox>(R.id.checkRetrieveFullText)
-        val checkDownloadAllPictures = view.findViewById<android.widget.CheckBox>(R.id.checkDownloadAllPictures)
-        val checkWifiOnly = view.findViewById<android.widget.CheckBox>(R.id.checkWifiOnly)
-        
-        nameEdit.setText(feed.name)
-        displayNameEdit.setText(feed.displayName)
-        urlEdit.setText(feed.url)
-        checkRetrieveFullText.isChecked = feed.retrieveFullText
-        checkDownloadAllPictures.isChecked = feed.downloadAllPictures
-        checkWifiOnly.isChecked = feed.wifiOnly
-        
-        // Load categories and set up spinner
+        val view = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_add_feed, null)
+        nameEdit = view.findViewById(R.id.feedName)
+        displayNameEdit = view.findViewById(R.id.feedDisplayName)
+        urlEdit = view.findViewById(R.id.feedUrl)
+        categorySpinner = view.findViewById(R.id.categorySpinner)
+        checkRetrieveFullText = view.findViewById(R.id.checkRetrieveFullText)
+        checkDownloadAllPictures = view.findViewById(R.id.checkDownloadAllPictures)
+        checkWifiOnly = view.findViewById(R.id.checkWifiOnly)
+
+        loadCurrentFeed()
+
+        return AlertDialog.Builder(requireContext())
+            .setTitle("Edit Feed")
+            .setView(view)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Delete", null)
+            .create()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val alertDialog = dialog as? AlertDialog ?: return
+        alertDialog.getButton(DialogInterface.BUTTON_POSITIVE).apply {
+            isEnabled = feed != null
+            setOnClickListener { saveFeed() }
+        }
+        alertDialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
+            showDeleteConfirmation()
+        }
+    }
+
+    private fun loadCurrentFeed() {
+        val feedId = requireArguments().getLong(ARG_FEED_ID)
         val repository = (requireActivity().application as NewsReaderApplication).repository
         lifecycleScope.launch {
+            val currentFeed = repository.getFeedById(feedId)
+            if (currentFeed == null) {
+                if (isAdded) dismiss()
+                return@launch
+            }
+            feed = currentFeed
             categories = repository.getAllCategoriesSync()
-            
+
+            nameEdit.setText(currentFeed.name)
+            displayNameEdit.setText(currentFeed.displayName)
+            urlEdit.setText(currentFeed.url)
+            checkRetrieveFullText.isChecked = currentFeed.retrieveFullText
+            checkDownloadAllPictures.isChecked = currentFeed.downloadAllPictures
+            checkWifiOnly.isChecked = currentFeed.wifiOnly
+
             val categoryNames = mutableListOf("Uncategorised")
             categoryNames.addAll(categories.map { it.name })
-            
             val adapter = ArrayAdapter(
                 requireContext(),
                 android.R.layout.simple_spinner_item,
@@ -60,51 +93,73 @@ class EditFeedDialog(
             )
             adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             categorySpinner.adapter = adapter
-            
-            // Select current category
-            if (feed.categoryId != null) {
-                val categoryIndex = categories.indexOfFirst { it.id == feed.categoryId }
-                if (categoryIndex >= 0) {
-                    categorySpinner.setSelection(categoryIndex + 1) // +1 because of "Uncategorised"
-                }
+
+            val categoryIndex = categories.indexOfFirst { it.id == currentFeed.categoryId }
+            if (categoryIndex >= 0) {
+                categorySpinner.setSelection(categoryIndex + 1)
             }
+            (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
         }
-        
-        return AlertDialog.Builder(requireContext())
-            .setTitle("Edit Feed")
-            .setView(view)
-            .setPositiveButton("Save") { _, _ ->
-                val name = nameEdit.text.toString()
-                val displayName = displayNameEdit.text.toString()
-                val url = urlEdit.text.toString()
-                if (name.isNotEmpty() && url.isNotEmpty()) {
-                    val selectedCategoryId = if (categorySpinner.selectedItemPosition == 0) {
-                        null // Uncategorised
-                    } else {
-                        categories[categorySpinner.selectedItemPosition - 1].id
-                    }
-                    listener.onFeedUpdated(feed.copy(
-                        name = name,
-                        displayName = displayName,
-                        url = url,
-                        categoryId = selectedCategoryId,
-                        retrieveFullText = checkRetrieveFullText.isChecked,
-                        downloadAllPictures = checkDownloadAllPictures.isChecked,
-                        wifiOnly = checkWifiOnly.isChecked
-                    ))
-                }
+    }
+
+    private fun saveFeed() {
+        val currentFeed = feed ?: return
+        val name = nameEdit.text.toString()
+        val url = urlEdit.text.toString()
+        if (name.isEmpty() || url.isEmpty()) {
+            Toast.makeText(requireContext(), "Please fill all fields", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val selectedCategoryId = categorySpinner.selectedItemPosition
+            .takeIf { it > 0 }
+            ?.let { position -> categories.getOrNull(position - 1)?.id }
+        val updatedFeed = currentFeed.copy(
+            name = name,
+            displayName = displayNameEdit.text.toString(),
+            url = url,
+            categoryId = selectedCategoryId,
+            retrieveFullText = checkRetrieveFullText.isChecked,
+            downloadAllPictures = checkDownloadAllPictures.isChecked,
+            wifiOnly = checkWifiOnly.isChecked
+        )
+        val repository = (requireActivity().application as NewsReaderApplication).repository
+        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
+        lifecycleScope.launch {
+            repository.updateFeed(updatedFeed)
+            if (!isAdded) return@launch
+            parentFragmentManager.setFragmentResult(
+                REQUEST_KEY,
+                bundleOf(EXTRA_FEED_ID to updatedFeed.id, EXTRA_DELETED to false)
+            )
+            dismiss()
+        }
+    }
+
+    private fun showDeleteConfirmation() {
+        val feedId = feed?.id ?: return
+        AlertDialog.Builder(requireContext())
+            .setTitle("Delete Feed")
+            .setMessage("Are you sure you want to delete this feed?")
+            .setPositiveButton("Delete") { _, _ ->
+                parentFragmentManager.setFragmentResult(
+                    REQUEST_KEY,
+                    bundleOf(EXTRA_FEED_ID to feedId, EXTRA_DELETED to true)
+                )
+                dismiss()
             }
-            .setNegativeButton("Delete") { _, _ ->
-                AlertDialog.Builder(requireContext())
-                    .setTitle("Delete Feed")
-                    .setMessage("Are you sure you want to delete this feed?")
-                    .setPositiveButton("Delete") { _, _ ->
-                        listener.onFeedDeleted(feed)
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            }
-            .setNeutralButton("Cancel", null)
-            .create()
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    companion object {
+        const val REQUEST_KEY = "edit_feed_result"
+        const val EXTRA_FEED_ID = "feed_id"
+        const val EXTRA_DELETED = "deleted"
+        private const val ARG_FEED_ID = "arg_feed_id"
+
+        fun newInstance(feedId: Long) = EditFeedDialog().apply {
+            arguments = bundleOf(ARG_FEED_ID to feedId)
+        }
     }
 }

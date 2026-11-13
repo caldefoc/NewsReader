@@ -8,7 +8,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -21,9 +23,7 @@ import com.newsreader.ui.dialog.AddCategoryDialog
 import com.newsreader.ui.dialog.EditCategoryDialog
 import kotlinx.coroutines.launch
 
-class ManageCategoriesActivity : AppCompatActivity(),
-    AddCategoryDialog.OnCategoryAddedListener,
-    EditCategoryDialog.OnCategoryUpdatedListener {
+class ManageCategoriesActivity : AppCompatActivity() {
 
     private lateinit var repository: NewsRepository
     private lateinit var adapter: CategoryListAdapter
@@ -51,18 +51,47 @@ class ManageCategoriesActivity : AppCompatActivity(),
         recyclerView.adapter = adapter
 
         findViewById<FloatingActionButton>(R.id.fabAdd).setOnClickListener {
-            AddCategoryDialog(this@ManageCategoriesActivity)
-                .show(supportFragmentManager, "add_category")
+            AddCategoryDialog().show(supportFragmentManager, "add_category")
         }
 
-        loadCategories()
+        registerDialogResultListeners()
+        observeCategories()
     }
 
-    private fun loadCategories() {
+    private fun registerDialogResultListeners() {
+        supportFragmentManager.setFragmentResultListener(AddCategoryDialog.REQUEST_KEY, this) { _, result ->
+            val categoryId = result.getLong(AddCategoryDialog.EXTRA_CATEGORY_ID, NO_ID)
+            if (categoryId != NO_ID) {
+                Toast.makeText(this, "Category added", Toast.LENGTH_SHORT).show()
+            }
+        }
+        supportFragmentManager.setFragmentResultListener(EditCategoryDialog.REQUEST_KEY, this) { _, result ->
+            val categoryId = result.getLong(EditCategoryDialog.EXTRA_CATEGORY_ID, NO_ID)
+            if (categoryId == NO_ID) return@setFragmentResultListener
+            if (result.getBoolean(EditCategoryDialog.EXTRA_DELETED)) {
+                lifecycleScope.launch {
+                    repository.getCategoryById(categoryId)?.let { repository.deleteCategory(it) }
+                    Toast.makeText(
+                        this@ManageCategoriesActivity,
+                        "Category deleted",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else {
+                Toast.makeText(this, "Category updated", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun observeCategories() {
         lifecycleScope.launch {
-            categories = repository.getAllCategoriesSync()
-            adapter.notifyDataSetChanged()
-            updateEmptyState()
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getAllCategories().collect { currentCategories ->
+                    categories = currentCategories
+                    adapter.notifyDataSetChanged()
+                    updateEmptyState()
+                }
+            }
         }
     }
 
@@ -76,38 +105,9 @@ class ManageCategoriesActivity : AppCompatActivity(),
         }
     }
 
-    override fun onCategoryAdded(category: Category) {
-        lifecycleScope.launch {
-            repository.insertCategory(category)
-            loadCategories()
-            Toast.makeText(this@ManageCategoriesActivity, "Category added", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    override fun onCategoryUpdated(category: Category) {
-        lifecycleScope.launch {
-            repository.updateCategory(category)
-            loadCategories()
-            Toast.makeText(this@ManageCategoriesActivity, "Category updated", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    override fun onCategoryDeleted(category: Category) {
-        lifecycleScope.launch {
-            repository.deleteCategory(category)
-            loadCategories()
-            Toast.makeText(this@ManageCategoriesActivity, "Category deleted", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     override fun onSupportNavigateUp(): Boolean {
         finish()
         return true
-    }
-
-    override fun onResume() {
-        super.onResume()
-        loadCategories()
     }
 
     inner class CategoryListAdapter : RecyclerView.Adapter<CategoryListAdapter.CategoryViewHolder>() {
@@ -128,11 +128,15 @@ class ManageCategoriesActivity : AppCompatActivity(),
             holder.title.text = category.name
             holder.subtitle.visibility = View.GONE
             holder.itemView.setOnClickListener {
-                EditCategoryDialog(category, this@ManageCategoriesActivity)
+                EditCategoryDialog.newInstance(category.id)
                     .show(supportFragmentManager, "edit_category")
             }
         }
 
         override fun getItemCount() = categories.size
+    }
+
+    companion object {
+        private const val NO_ID = -1L
     }
 }

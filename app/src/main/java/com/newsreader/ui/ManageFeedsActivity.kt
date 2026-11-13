@@ -8,25 +8,30 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Feed
 import com.newsreader.data.repository.NewsRepository
+import com.newsreader.service.RssSyncWorker
 import com.newsreader.ui.dialog.AddFeedDialog
 import com.newsreader.ui.dialog.EditFeedDialog
 import kotlinx.coroutines.launch
 
-class ManageFeedsActivity : AppCompatActivity(),
-    EditFeedDialog.OnFeedUpdatedListener {
+class ManageFeedsActivity : AppCompatActivity() {
 
     private lateinit var repository: NewsRepository
     private lateinit var adapter: FeedListAdapter
     private var feeds = listOf<Feed>()
+    private val observedFeedSyncs = mutableSetOf<Long>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
@@ -53,15 +58,69 @@ class ManageFeedsActivity : AppCompatActivity(),
             AddFeedDialog().show(supportFragmentManager, "add_feed")
         }
 
-        loadFeeds()
+        registerDialogResultListeners()
+        savedInstanceState?.getLongArray(STATE_OBSERVED_FEED_SYNCS)?.forEach(::observeFeedSync)
+        observeFeeds()
     }
 
-    private fun loadFeeds() {
-        lifecycleScope.launch {
-            feeds = repository.getAllFeedsSync()
-            adapter.notifyDataSetChanged()
-            updateEmptyState()
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLongArray(STATE_OBSERVED_FEED_SYNCS, observedFeedSyncs.toLongArray())
+    }
+
+    private fun registerDialogResultListeners() {
+        supportFragmentManager.setFragmentResultListener(AddFeedDialog.REQUEST_KEY, this) { _, result ->
+            val feedId = result.getLong(AddFeedDialog.EXTRA_FEED_ID, NO_ID)
+            if (feedId == NO_ID) return@setFragmentResultListener
+            Toast.makeText(this, "Feed saved. Fetching articles…", Toast.LENGTH_SHORT).show()
+            observeFeedSync(feedId)
         }
+        supportFragmentManager.setFragmentResultListener(EditFeedDialog.REQUEST_KEY, this) { _, result ->
+            val feedId = result.getLong(EditFeedDialog.EXTRA_FEED_ID, NO_ID)
+            if (feedId == NO_ID) return@setFragmentResultListener
+            if (result.getBoolean(EditFeedDialog.EXTRA_DELETED)) {
+                lifecycleScope.launch {
+                    repository.getFeedById(feedId)?.let { repository.deleteFeed(it) }
+                    Toast.makeText(this@ManageFeedsActivity, "Feed deleted", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(this, "Feed updated", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun observeFeeds() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.getAllFeeds().collect { currentFeeds ->
+                    feeds = currentFeeds
+                    adapter.notifyDataSetChanged()
+                    updateEmptyState()
+                }
+            }
+        }
+    }
+
+    private fun observeFeedSync(feedId: Long) {
+        if (!observedFeedSyncs.add(feedId)) return
+        WorkManager.getInstance(this)
+            .getWorkInfosForUniqueWorkLiveData(RssSyncWorker.workNameForFeed(feedId))
+            .observe(this) { workInfos ->
+                when (workInfos.firstOrNull()?.state) {
+                    WorkInfo.State.SUCCEEDED -> Toast.makeText(
+                        this,
+                        "Feed saved and fetched successfully",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    WorkInfo.State.FAILED,
+                    WorkInfo.State.CANCELLED -> Toast.makeText(
+                        this,
+                        "Feed saved, but fetching failed",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    else -> Unit
+                }
+            }
     }
 
     private fun updateEmptyState() {
@@ -74,30 +133,9 @@ class ManageFeedsActivity : AppCompatActivity(),
         }
     }
 
-    override fun onFeedUpdated(feed: Feed) {
-        lifecycleScope.launch {
-            repository.updateFeed(feed)
-            loadFeeds()
-            Toast.makeText(this@ManageFeedsActivity, "Feed updated", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    override fun onFeedDeleted(feed: Feed) {
-        lifecycleScope.launch {
-            repository.deleteFeed(feed)
-            loadFeeds()
-            Toast.makeText(this@ManageFeedsActivity, "Feed deleted", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     override fun onSupportNavigateUp(): Boolean {
         finish()
         return true
-    }
-
-    override fun onResume() {
-        super.onResume()
-        loadFeeds()
     }
 
     inner class FeedListAdapter : RecyclerView.Adapter<FeedListAdapter.FeedViewHolder>() {
@@ -119,11 +157,16 @@ class ManageFeedsActivity : AppCompatActivity(),
             holder.subtitle.text = feed.url
             holder.subtitle.visibility = View.VISIBLE
             holder.itemView.setOnClickListener {
-                EditFeedDialog(feed, this@ManageFeedsActivity)
+                EditFeedDialog.newInstance(feed.id)
                     .show(supportFragmentManager, "edit_feed")
             }
         }
 
         override fun getItemCount() = feeds.size
+    }
+
+    companion object {
+        private const val NO_ID = -1L
+        private const val STATE_OBSERVED_FEED_SYNCS = "observed_feed_syncs"
     }
 }
