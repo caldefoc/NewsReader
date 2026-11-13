@@ -8,42 +8,49 @@ import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import java.util.UUID
 
 class DialogMutationViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = (application as NewsReaderApplication).repository
-    private val operations = mutableMapOf<String, Deferred<*>>()
+    private val operations = mutableMapOf<UUID, Deferred<*>>()
 
-    fun addCategory(name: String): Deferred<Long> = operation(ADD_CATEGORY) {
-        repository.insertCategory(Category(name = name))
+    fun addCategory(operationId: UUID, name: String): Deferred<Long> = operation(operationId) {
+        repository.insertCategoryForAddRequest(
+            Category(name = name, addRequestId = operationId.toString())
+        )
     }
 
-    fun updateCategory(category: Category): Deferred<Unit> = operation(UPDATE_CATEGORY) {
+    fun updateCategory(operationId: UUID, category: Category): Deferred<Unit> = operation(operationId) {
         repository.updateCategory(category)
     }
 
-    fun deleteCategory(categoryId: Long): Deferred<Unit> = operation(DELETE_CATEGORY) {
+    fun deleteCategory(operationId: UUID, categoryId: Long): Deferred<Unit> = operation(operationId) {
         repository.getCategoryById(categoryId)?.let { repository.deleteCategory(it) }
     }
 
-    fun updateFeed(feed: Feed): Deferred<Unit> = operation(UPDATE_FEED) {
+    fun updateFeed(operationId: UUID, feed: Feed): Deferred<Unit> = operation(operationId) {
         repository.updateFeed(feed)
     }
 
-    fun deleteFeed(feedId: Long): Deferred<Unit> = operation(DELETE_FEED) {
+    fun deleteFeed(operationId: UUID, feedId: Long): Deferred<Unit> = operation(operationId) {
         repository.getFeedById(feedId)?.let { repository.deleteFeed(it) }
     }
 
-    fun clearOperation(key: String) {
-        if (operations[key]?.isCompleted == true) {
-            operations.remove(key)
+    fun clearOperation(operationId: UUID) {
+        if (operations[operationId]?.isCompleted == true) {
+            operations.remove(operationId)
         }
     }
 
+    fun cancelOperation(operationId: UUID) {
+        operations.remove(operationId)?.cancel()
+    }
+
     @Suppress("UNCHECKED_CAST")
-    private fun <T> operation(key: String, block: suspend () -> T): Deferred<T> {
-        operations[key]?.let { return it as Deferred<T> }
-        return viewModelScope.async { block() }.also { operations[key] = it }
+    private fun <T> operation(operationId: UUID, block: suspend () -> T): Deferred<T> {
+        operations[operationId]?.let { return it as Deferred<T> }
+        return viewModelScope.async { block() }.also { operations[operationId] = it }
     }
 
     companion object {

@@ -18,6 +18,8 @@ class NewsRepository(
     suspend fun getAllCategoriesSync(): List<Category> = categoryDao.getAllCategoriesSync()
     suspend fun getCategoryById(id: Long): Category? = categoryDao.getCategoryById(id)
     suspend fun insertCategory(category: Category): Long = categoryDao.insertCategory(category)
+    suspend fun insertCategoryForAddRequest(category: Category): Long =
+        categoryDao.insertCategoryForAddRequest(category)
     suspend fun updateCategory(category: Category) = categoryDao.updateCategory(category)
     suspend fun deleteCategory(category: Category) = categoryDao.deleteCategory(category)
     suspend fun getCategoryCount(): Int = categoryDao.getCategoryCount()

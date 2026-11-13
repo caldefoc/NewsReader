@@ -15,7 +15,7 @@ import com.newsreader.data.model.Feed
 
 @Database(
     entities = [Category::class, Feed::class, Article::class],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class NewsReaderDatabase : RoomDatabase() {
@@ -34,6 +34,16 @@ abstract class NewsReaderDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE categories ADD COLUMN addRequestId TEXT")
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_categories_addRequestId " +
+                        "ON categories (addRequestId)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: NewsReaderDatabase? = null
         
@@ -44,7 +54,7 @@ abstract class NewsReaderDatabase : RoomDatabase() {
                     NewsReaderDatabase::class.java,
                     "newsreader_database"
                 )
-                .addMigrations(MIGRATION_3_4)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                 .build()
                 INSTANCE = instance
                 instance

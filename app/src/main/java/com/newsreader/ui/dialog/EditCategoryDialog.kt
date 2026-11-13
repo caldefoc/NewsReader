@@ -10,31 +10,42 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.os.bundleOf
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Category
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 class EditCategoryDialog : DialogFragment() {
 
     private val mutations: DialogMutationViewModel by activityViewModels()
     private var category: Category? = null
     private var pendingOperation: String? = null
+    private var pendingOperationId: UUID? = null
+    private var consumingOperationId: UUID? = null
     private lateinit var nameEdit: EditText
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val view = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_add_category, null)
         nameEdit = view.findViewById(R.id.categoryName)
         pendingOperation = savedInstanceState?.getString(STATE_PENDING_OPERATION)
+        pendingOperationId = savedInstanceState?.getString(STATE_PENDING_OPERATION_ID)
+            ?.let(UUID::fromString)
         loadCurrentCategory(populateControls = savedInstanceState == null)
 
         return AlertDialog.Builder(requireContext())
             .setTitle("Edit Category")
             .setView(view)
             .setPositiveButton("Save", null)
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ ->
+                cancelPendingOperation()
+                dismiss()
+            }
             .setNeutralButton("Delete", null)
             .create()
     }
@@ -43,11 +54,11 @@ class EditCategoryDialog : DialogFragment() {
         super.onStart()
         val alertDialog = dialog as? AlertDialog ?: return
         alertDialog.getButton(DialogInterface.BUTTON_POSITIVE).apply {
-            isEnabled = category != null && pendingOperation == null
+            isEnabled = category != null && pendingOperationId == null
             setOnClickListener { saveCategory() }
         }
         alertDialog.getButton(DialogInterface.BUTTON_NEUTRAL).apply {
-            isEnabled = pendingOperation == null
+            isEnabled = pendingOperationId == null
             setOnClickListener { showDeleteConfirmation() }
         }
         resumePendingOperation()
@@ -56,31 +67,40 @@ class EditCategoryDialog : DialogFragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingOperation?.let { outState.putString(STATE_PENDING_OPERATION, it) }
+        pendingOperationId?.let { outState.putString(STATE_PENDING_OPERATION_ID, it.toString()) }
+    }
+
+    override fun onCancel(dialog: DialogInterface) {
+        cancelPendingOperation()
+        super.onCancel(dialog)
     }
 
     private fun loadCurrentCategory(populateControls: Boolean) {
         val categoryId = requireArguments().getLong(ARG_CATEGORY_ID)
         val repository = (requireActivity().application as NewsReaderApplication).repository
         lifecycleScope.launch {
-            val currentCategory = repository.getCategoryById(categoryId)
-            if (currentCategory == null) {
-                if (isAdded && dialog != null) dismiss()
-                return@launch
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val currentCategory = repository.getCategoryById(categoryId)
+                if (currentCategory == null) {
+                    if (isAdded && dialog != null) dismiss()
+                    return@repeatOnLifecycle
+                }
+                category = currentCategory
+                if (populateControls) {
+                    nameEdit.setText(currentCategory.name)
+                }
+                (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)
+                    ?.isEnabled = pendingOperationId == null
+                resumePendingOperation()
             }
-            category = currentCategory
-            if (populateControls) {
-                nameEdit.setText(currentCategory.name)
-            }
-            (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)
-                ?.isEnabled = pendingOperation == null
-            resumePendingOperation()
         }
     }
 
     private fun resumePendingOperation() {
+        val operationId = pendingOperationId ?: return
         when (pendingOperation) {
             DialogMutationViewModel.UPDATE_CATEGORY -> if (category != null) saveCategory()
-            DialogMutationViewModel.DELETE_CATEGORY -> deleteCategory()
+            DialogMutationViewModel.DELETE_CATEGORY -> deleteCategory(operationId)
         }
     }
 
@@ -92,19 +112,17 @@ class EditCategoryDialog : DialogFragment() {
             return
         }
 
-        pendingOperation = DialogMutationViewModel.UPDATE_CATEGORY
-        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
-        val operation = mutations.updateCategory(currentCategory.copy(name = name))
-        lifecycleScope.launch {
-            try {
-                operation.await()
-                completeMutation(DialogMutationViewModel.UPDATE_CATEGORY, currentCategory.id, false)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                showMutationError(DialogMutationViewModel.UPDATE_CATEGORY, error)
-            }
+        val operationId = pendingOperationId ?: UUID.randomUUID().also {
+            pendingOperationId = it
+            pendingOperation = DialogMutationViewModel.UPDATE_CATEGORY
         }
+        if (pendingOperation != DialogMutationViewModel.UPDATE_CATEGORY) return
+        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
+        consumeOperation(
+            operationId,
+            mutations.updateCategory(operationId, currentCategory.copy(name = name)),
+            deleted = false
+        )
     }
 
     private fun showDeleteConfirmation() {
@@ -113,33 +131,48 @@ class EditCategoryDialog : DialogFragment() {
             .setTitle("Delete Category")
             .setMessage("Are you sure you want to delete this category?")
             .setPositiveButton("Delete") { _, _ ->
+                val operationId = UUID.randomUUID()
+                pendingOperationId = operationId
                 pendingOperation = DialogMutationViewModel.DELETE_CATEGORY
-                deleteCategory()
+                deleteCategory(operationId)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun deleteCategory() {
+    private fun deleteCategory(operationId: UUID) {
+        if (pendingOperation != DialogMutationViewModel.DELETE_CATEGORY) return
         val categoryId = requireArguments().getLong(ARG_CATEGORY_ID)
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_NEUTRAL)?.isEnabled = false
-        val operation = mutations.deleteCategory(categoryId)
-        lifecycleScope.launch {
+        consumeOperation(
+            operationId,
+            mutations.deleteCategory(operationId, categoryId),
+            deleted = true
+        )
+    }
+
+    private fun consumeOperation(operationId: UUID, operation: Deferred<Unit>, deleted: Boolean) {
+        if (consumingOperationId == operationId) return
+        consumingOperationId = operationId
+        val categoryId = requireArguments().getLong(ARG_CATEGORY_ID)
+        lifecycleScope.launchWhenStarted {
             try {
                 operation.await()
-                completeMutation(DialogMutationViewModel.DELETE_CATEGORY, categoryId, true)
+                completeMutation(operationId, categoryId, deleted)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                showMutationError(DialogMutationViewModel.DELETE_CATEGORY, error)
+                showMutationError(operationId, error)
             }
         }
     }
 
-    private fun completeMutation(key: String, categoryId: Long, deleted: Boolean) {
-        if (!isAdded || dialog == null) return
-        mutations.clearOperation(key)
+    private fun completeMutation(operationId: UUID, categoryId: Long, deleted: Boolean) {
+        if (!canConsumeResult(operationId)) return
+        mutations.clearOperation(operationId)
         pendingOperation = null
+        pendingOperationId = null
+        consumingOperationId = null
         parentFragmentManager.setFragmentResult(
             REQUEST_KEY,
             bundleOf(EXTRA_CATEGORY_ID to categoryId, EXTRA_DELETED to deleted)
@@ -147,13 +180,26 @@ class EditCategoryDialog : DialogFragment() {
         dismiss()
     }
 
-    private fun showMutationError(key: String, error: Exception) {
-        if (!isAdded || dialog == null) return
-        mutations.clearOperation(key)
+    private fun showMutationError(operationId: UUID, error: Exception) {
+        if (!canConsumeResult(operationId)) return
+        mutations.clearOperation(operationId)
         pendingOperation = null
+        pendingOperationId = null
+        consumingOperationId = null
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_NEUTRAL)?.isEnabled = true
         Toast.makeText(requireContext(), "Unable to save category: ${error.message}", Toast.LENGTH_LONG).show()
+    }
+
+    private fun canConsumeResult(operationId: UUID): Boolean =
+        pendingOperationId == operationId && isAdded && dialog != null &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    private fun cancelPendingOperation() {
+        pendingOperationId?.let(mutations::cancelOperation)
+        pendingOperation = null
+        pendingOperationId = null
+        consumingOperationId = null
     }
 
     companion object {
@@ -162,6 +208,7 @@ class EditCategoryDialog : DialogFragment() {
         const val EXTRA_DELETED = "deleted"
         private const val ARG_CATEGORY_ID = "arg_category_id"
         private const val STATE_PENDING_OPERATION = "pending_operation"
+        private const val STATE_PENDING_OPERATION_ID = "pending_operation_id"
 
         fun newInstance(categoryId: Long) = EditCategoryDialog().apply {
             arguments = bundleOf(ARG_CATEGORY_ID to categoryId)

@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -100,8 +101,10 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         private const val NO_FEED_ID = -1L
         private const val NO_CATEGORY_ID = -1L
 
-        fun createAddFeedRequest(feed: Feed): OneTimeWorkRequest {
-            val requestId = UUID.randomUUID()
+        fun createAddFeedRequest(
+            feed: Feed,
+            requestId: UUID = UUID.randomUUID()
+        ): OneTimeWorkRequest {
             val categoryId = feed.categoryId ?: NO_CATEGORY_ID
             return OneTimeWorkRequestBuilder<RssSyncWorker>()
                 .setId(requestId)
@@ -126,14 +129,13 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 .build()
         }
 
-        fun enqueueNewFeed(context: Context, feed: Feed): UUID {
-            val request = createAddFeedRequest(feed)
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                "add_feed_${request.id}",
+        fun enqueueNewFeed(context: Context, feed: Feed, requestId: UUID): Operation {
+            val request = createAddFeedRequest(feed, requestId)
+            return WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                "add_feed_$requestId",
                 ExistingWorkPolicy.KEEP,
                 request
             )
-            return request.id
         }
 
         private fun addedFeed(inputData: Data, operationId: String): Feed {

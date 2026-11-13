@@ -12,9 +12,12 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.os.bundleOf
 import androidx.fragment.app.DialogFragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.await
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Category
@@ -22,7 +25,6 @@ import com.newsreader.data.model.Feed
 import com.newsreader.service.RssSyncWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -30,7 +32,10 @@ import java.util.UUID
 class AddFeedDialog : DialogFragment() {
 
     private var categories = listOf<Category>()
+    private var categoriesReady = false
     private var pendingWorkId: UUID? = null
+    private var enqueueCompleted = false
+    private var enqueuingWorkId: UUID? = null
     private var observedWorkId: UUID? = null
     private var recoveringWorkId: UUID? = null
 
@@ -52,7 +57,9 @@ class AddFeedDialog : DialogFragment() {
         checkDownloadAllPictures = view.findViewById(R.id.checkDownloadAllPictures)
         checkWifiOnly = view.findViewById(R.id.checkWifiOnly)
         pendingWorkId = savedInstanceState?.getString(STATE_PENDING_WORK_ID)
-            ?.let { UUID.fromString(it) }
+            ?.let(UUID::fromString)
+        enqueueCompleted = pendingWorkId != null &&
+            savedInstanceState?.getBoolean(STATE_ENQUEUE_COMPLETED) == true
 
         loadCategories()
 
@@ -60,7 +67,10 @@ class AddFeedDialog : DialogFragment() {
             .setTitle("Add Feed")
             .setView(view)
             .setPositiveButton("Add", null)
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ ->
+                cancelPendingSave()
+                dismiss()
+            }
             .create()
     }
 
@@ -70,50 +80,81 @@ class AddFeedDialog : DialogFragment() {
             isEnabled = pendingWorkId == null
             setOnClickListener { saveFeed() }
         }
-        pendingWorkId?.let(::observePendingSave)
+        resumePendingSave()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingWorkId?.let { outState.putString(STATE_PENDING_WORK_ID, it.toString()) }
+        outState.putBoolean(STATE_ENQUEUE_COMPLETED, enqueueCompleted)
+    }
+
+    override fun onCancel(dialog: DialogInterface) {
+        cancelPendingSave()
+        super.onCancel(dialog)
     }
 
     private fun loadCategories() {
         val repository = (requireActivity().application as NewsReaderApplication).repository
         lifecycleScope.launch {
-            categories = repository.getAllCategoriesSync()
-            val restoredCategoryPosition = categorySpinner.selectedItemPosition
-            val categoryNames = mutableListOf("Uncategorised")
-            categoryNames.addAll(categories.map { it.name })
-            val adapter = ArrayAdapter(
-                requireContext(),
-                android.R.layout.simple_spinner_item,
-                categoryNames
-            )
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            categorySpinner.adapter = adapter
-            if (restoredCategoryPosition >= 0) {
-                categorySpinner.setSelection(restoredCategoryPosition.coerceAtMost(categoryNames.lastIndex))
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                categories = repository.getAllCategoriesSync()
+                val restoredCategoryPosition = categorySpinner.selectedItemPosition
+                val categoryNames = mutableListOf("Uncategorised")
+                categoryNames.addAll(categories.map { it.name })
+                val adapter = ArrayAdapter(
+                    requireContext(),
+                    android.R.layout.simple_spinner_item,
+                    categoryNames
+                )
+                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                categorySpinner.adapter = adapter
+                if (restoredCategoryPosition >= 0) {
+                    categorySpinner.setSelection(restoredCategoryPosition.coerceAtMost(categoryNames.lastIndex))
+                }
+                categoriesReady = true
+                resumePendingSave()
             }
         }
     }
 
     private fun saveFeed() {
         pendingWorkId?.let {
-            observePendingSave(it)
+            resumePendingSave()
             return
         }
+        val feed = feedFromControls(showValidationError = true) ?: return
+        val workId = UUID.randomUUID()
+        pendingWorkId = workId
+        enqueueCompleted = false
+        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
+        enqueuePendingSave(workId, feed)
+    }
+
+    private fun resumePendingSave() {
+        val workId = pendingWorkId ?: return
+        if (enqueueCompleted) {
+            observePendingSave(workId)
+        } else if (categoriesReady) {
+            feedFromControls(showValidationError = false)?.let { feed ->
+                enqueuePendingSave(workId, feed)
+            }
+        }
+    }
+
+    private fun feedFromControls(showValidationError: Boolean): Feed? {
         val name = nameEdit.text.toString()
         val url = urlEdit.text.toString()
         if (name.isEmpty() || url.isEmpty()) {
-            Toast.makeText(requireContext(), "Please fill all fields", Toast.LENGTH_SHORT).show()
-            return
+            if (showValidationError) {
+                Toast.makeText(requireContext(), "Please fill all fields", Toast.LENGTH_SHORT).show()
+            }
+            return null
         }
-
         val selectedCategoryId = categorySpinner.selectedItemPosition
             .takeIf { it > 0 }
             ?.let { position -> categories.getOrNull(position - 1)?.id }
-        val feed = Feed(
+        return Feed(
             name = name,
             displayName = displayNameEdit.text.toString(),
             url = url,
@@ -122,26 +163,40 @@ class AddFeedDialog : DialogFragment() {
             downloadAllPictures = checkDownloadAllPictures.isChecked,
             wifiOnly = checkWifiOnly.isChecked
         )
+    }
+
+    private fun enqueuePendingSave(workId: UUID, feed: Feed) {
+        if (enqueuingWorkId == workId || enqueueCompleted) return
+        enqueuingWorkId = workId
         val application = requireActivity().application as NewsReaderApplication
-        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
-        val workId = RssSyncWorker.enqueueNewFeed(application, feed)
-        pendingWorkId = workId
-        observePendingSave(workId)
+        lifecycleScope.launchWhenStarted {
+            try {
+                RssSyncWorker.enqueueNewFeed(application, feed, workId).await()
+                if (pendingWorkId != workId) return@launchWhenStarted
+                enqueueCompleted = true
+                enqueuingWorkId = null
+                observePendingSave(workId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                enqueuingWorkId = null
+                showSaveError(workId, "Unable to enqueue feed save: ${error.message}")
+            }
+        }
     }
 
     private fun observePendingSave(workId: UUID) {
-        if (observedWorkId == workId) return
-        WorkManager.getInstance(requireContext()).getWorkInfoByIdLiveData(workId)
-            .removeObservers(this)
+        if (!enqueueCompleted || observedWorkId == workId || pendingWorkId != workId) return
+        val workInfo = WorkManager.getInstance(requireContext()).getWorkInfoByIdLiveData(workId)
+        workInfo.removeObservers(this)
         observedWorkId = workId
-        WorkManager.getInstance(requireContext()).getWorkInfoByIdLiveData(workId)
-            .observe(this) { workInfo ->
-                if (workInfo == null) {
-                    recoverPrunedSave(workId)
-                } else {
-                    handleWorkInfo(workId, workInfo)
-                }
+        workInfo.observe(this) { info ->
+            if (info == null) {
+                recoverPrunedSave(workId)
+            } else {
+                handleWorkInfo(workId, info)
             }
+        }
     }
 
     private fun handleWorkInfo(workId: UUID, workInfo: WorkInfo) {
@@ -155,46 +210,45 @@ class AddFeedDialog : DialogFragment() {
             workInfo.state == WorkInfo.State.CANCELLED ||
             workInfo.state == WorkInfo.State.SUCCEEDED
         ) {
-            showSaveError("Feed was not saved")
+            showSaveError(workId, "Feed was not saved")
         }
     }
 
     private fun recoverPrunedSave(workId: UUID) {
-        if (recoveringWorkId == workId) return
+        if (!enqueueCompleted || recoveringWorkId == workId || pendingWorkId != workId) return
         recoveringWorkId = workId
         val repository = (requireActivity().application as NewsReaderApplication).repository
         val workManager = WorkManager.getInstance(requireContext().applicationContext)
-        lifecycleScope.launch {
+        lifecycleScope.launchWhenStarted {
             try {
                 repository.getFeedByAddRequestId(workId.toString())?.id?.let {
                     completeSave(workId, it)
-                    return@launch
+                    return@launchWhenStarted
                 }
-                delay(ENQUEUE_GRACE_PERIOD_MS)
                 val workInfo = withContext(Dispatchers.IO) {
                     workManager.getWorkInfoById(workId).get()
                 }
                 if (workInfo != null) {
                     recoveringWorkId = null
                     handleWorkInfo(workId, workInfo)
-                    return@launch
+                    return@launchWhenStarted
                 }
                 val feedId = repository.getFeedByAddRequestId(workId.toString())?.id
                 if (feedId != null) {
                     completeSave(workId, feedId)
                 } else {
-                    showSaveError("Feed save is no longer available")
+                    showSaveError(workId, "Feed save is no longer available")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                showSaveError("Unable to restore feed save: ${error.message}")
+                showSaveError(workId, "Unable to restore feed save: ${error.message}")
             }
         }
     }
 
     private fun completeSave(workId: UUID, feedId: Long) {
-        if (!isAdded || dialog == null) return
+        if (!canConsumeResult(workId)) return
         pendingWorkId = null
         observedWorkId = null
         recoveringWorkId = null
@@ -207,13 +261,30 @@ class AddFeedDialog : DialogFragment() {
         dismiss()
     }
 
-    private fun showSaveError(message: String) {
-        if (!isAdded || dialog == null) return
+    private fun showSaveError(workId: UUID, message: String) {
+        if (!canConsumeResult(workId)) return
         pendingWorkId = null
+        enqueueCompleted = false
+        enqueuingWorkId = null
         observedWorkId = null
         recoveringWorkId = null
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
         Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun canConsumeResult(workId: UUID): Boolean =
+        pendingWorkId == workId && isAdded && dialog != null &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    private fun cancelPendingSave() {
+        pendingWorkId?.let { workId ->
+            WorkManager.getInstance(requireContext().applicationContext).cancelWorkById(workId)
+        }
+        pendingWorkId = null
+        enqueueCompleted = false
+        enqueuingWorkId = null
+        observedWorkId = null
+        recoveringWorkId = null
     }
 
     companion object {
@@ -221,7 +292,7 @@ class AddFeedDialog : DialogFragment() {
         const val EXTRA_FEED_ID = "feed_id"
         const val EXTRA_WORK_ID = "work_id"
         private const val STATE_PENDING_WORK_ID = "pending_work_id"
-        private const val ENQUEUE_GRACE_PERIOD_MS = 1_000L
+        private const val STATE_ENQUEUE_COMPLETED = "enqueue_completed"
         private const val NO_ID = -1L
     }
 }

@@ -10,85 +10,132 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.os.bundleOf
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.newsreader.R
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Deferred
+import java.util.UUID
 
 class AddCategoryDialog : DialogFragment() {
 
     private val mutations: DialogMutationViewModel by activityViewModels()
     private lateinit var nameEdit: EditText
-    private var pendingOperation: String? = null
+    private var pendingOperationId: UUID? = null
+    private var consumingOperationId: UUID? = null
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val view = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_add_category, null)
         nameEdit = view.findViewById(R.id.categoryName)
-        pendingOperation = savedInstanceState?.getString(STATE_PENDING_OPERATION)
+        pendingOperationId = savedInstanceState?.getString(STATE_PENDING_OPERATION_ID)
+            ?.let(UUID::fromString)
 
         return AlertDialog.Builder(requireContext())
             .setTitle("Add Category")
             .setView(view)
             .setPositiveButton("Add", null)
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ ->
+                cancelPendingOperation()
+                dismiss()
+            }
             .create()
     }
 
     override fun onStart() {
         super.onStart()
-        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)
-            ?.setOnClickListener { saveCategory() }
-        if (pendingOperation == DialogMutationViewModel.ADD_CATEGORY) {
-            saveCategory()
+        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.apply {
+            isEnabled = pendingOperationId == null
+            setOnClickListener { saveCategory() }
         }
+        pendingOperationId?.let(::resumeCategorySave)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        pendingOperation?.let { outState.putString(STATE_PENDING_OPERATION, it) }
+        pendingOperationId?.let { outState.putString(STATE_PENDING_OPERATION_ID, it.toString()) }
+    }
+
+    override fun onCancel(dialog: DialogInterface) {
+        cancelPendingOperation()
+        super.onCancel(dialog)
     }
 
     private fun saveCategory() {
+        pendingOperationId?.let {
+            resumeCategorySave(it)
+            return
+        }
         val name = nameEdit.text.toString()
         if (name.isEmpty()) {
             Toast.makeText(requireContext(), "Please enter a category name", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val saveButton = (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)
-        saveButton?.isEnabled = false
-        pendingOperation = DialogMutationViewModel.ADD_CATEGORY
-        val operation = mutations.addCategory(name)
-        lifecycleScope.launch {
+        val operationId = UUID.randomUUID()
+        pendingOperationId = operationId
+        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
+        resumeCategorySave(operationId)
+    }
+
+    private fun resumeCategorySave(operationId: UUID) {
+        val name = nameEdit.text.toString()
+        if (name.isEmpty()) return
+        consumeOperation(operationId, mutations.addCategory(operationId, name))
+    }
+
+    private fun consumeOperation(operationId: UUID, operation: Deferred<Long>) {
+        if (consumingOperationId == operationId) return
+        consumingOperationId = operationId
+        lifecycleScope.launchWhenStarted {
             try {
                 val categoryId = operation.await()
-                if (!isAdded || dialog == null) return@launch
-                mutations.clearOperation(DialogMutationViewModel.ADD_CATEGORY)
-                pendingOperation = null
-                parentFragmentManager.setFragmentResult(
-                    REQUEST_KEY,
-                    bundleOf(EXTRA_CATEGORY_ID to categoryId)
-                )
-                dismiss()
+                completeSave(operationId, categoryId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (!isAdded || dialog == null) return@launch
-                mutations.clearOperation(DialogMutationViewModel.ADD_CATEGORY)
-                pendingOperation = null
-                saveButton?.isEnabled = true
-                Toast.makeText(
-                    requireContext(),
-                    "Unable to save category: ${error.message}",
-                    Toast.LENGTH_LONG
-                ).show()
+                showSaveError(operationId, error)
             }
         }
+    }
+
+    private fun completeSave(operationId: UUID, categoryId: Long) {
+        if (!canConsumeResult(operationId)) return
+        mutations.clearOperation(operationId)
+        pendingOperationId = null
+        consumingOperationId = null
+        parentFragmentManager.setFragmentResult(
+            REQUEST_KEY,
+            bundleOf(EXTRA_CATEGORY_ID to categoryId)
+        )
+        dismiss()
+    }
+
+    private fun showSaveError(operationId: UUID, error: Exception) {
+        if (!canConsumeResult(operationId)) return
+        mutations.clearOperation(operationId)
+        pendingOperationId = null
+        consumingOperationId = null
+        (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
+        Toast.makeText(
+            requireContext(),
+            "Unable to save category: ${error.message}",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun canConsumeResult(operationId: UUID): Boolean =
+        pendingOperationId == operationId && isAdded && dialog != null &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    private fun cancelPendingOperation() {
+        pendingOperationId?.let(mutations::cancelOperation)
+        pendingOperationId = null
+        consumingOperationId = null
     }
 
     companion object {
         const val REQUEST_KEY = "add_category_result"
         const val EXTRA_CATEGORY_ID = "category_id"
-        private const val STATE_PENDING_OPERATION = "pending_operation"
+        private const val STATE_PENDING_OPERATION_ID = "pending_operation_id"
     }
 }

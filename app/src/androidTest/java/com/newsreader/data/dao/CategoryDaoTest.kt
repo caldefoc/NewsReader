@@ -125,4 +125,16 @@ class CategoryDaoTest {
         val category = categoryDao.getCategoryById(id)
         assertEquals(0, category!!.order)
     }
+
+    @Test
+    fun addRequestRetryReturnsOriginalCategoryWithoutDuplicating() = runBlocking {
+        val request = Category(name = "Recovered", addRequestId = "request-1")
+
+        val firstId = categoryDao.insertCategoryForAddRequest(request)
+        val retryId = categoryDao.insertCategoryForAddRequest(request)
+
+        assertEquals(firstId, retryId)
+        assertEquals(1, categoryDao.getCategoryCount())
+        assertEquals("request-1", categoryDao.getCategoryByAddRequestId("request-1")!!.addRequestId)
+    }
 }

@@ -14,9 +14,22 @@ interface CategoryDao {
     
     @Query("SELECT * FROM categories WHERE id = :id")
     suspend fun getCategoryById(id: Long): Category?
+
+    @Query("SELECT * FROM categories WHERE addRequestId = :addRequestId LIMIT 1")
+    suspend fun getCategoryByAddRequestId(addRequestId: String): Category?
     
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategory(category: Category): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNewCategory(category: Category): Long
+
+    @Transaction
+    suspend fun insertCategoryForAddRequest(category: Category): Long {
+        val requestId = requireNotNull(category.addRequestId)
+        getCategoryByAddRequestId(requestId)?.let { return it.id }
+        return insertNewCategory(category)
+    }
     
     @Update
     suspend fun updateCategory(category: Category)
