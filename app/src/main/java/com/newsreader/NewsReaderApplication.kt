@@ -2,15 +2,8 @@ package com.newsreader
 
 import android.app.Application
 import com.newsreader.data.database.NewsReaderDatabase
-import com.newsreader.data.model.Feed
 import com.newsreader.data.repository.NewsRepository
 import com.newsreader.service.NotificationService
-import com.newsreader.service.RssSyncWorker
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 
 class NewsReaderApplication : Application() {
     val database by lazy { NewsReaderDatabase.getDatabase(this) }
@@ -21,8 +14,6 @@ class NewsReaderApplication : Application() {
             database.articleDao()
         )
     }
-
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -47,11 +38,5 @@ class NewsReaderApplication : Application() {
         }
 
         NotificationService.createNotificationChannel(this)
-    }
-
-    fun saveFeedAndScheduleSync(feed: Feed): Deferred<Long> = applicationScope.async {
-        val feedId = repository.insertFeed(feed)
-        RssSyncWorker.enqueueNewFeedSync(this@NewsReaderApplication, feedId)
-        feedId
     }
 }

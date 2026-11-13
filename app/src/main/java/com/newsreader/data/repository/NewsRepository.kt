@@ -29,7 +29,10 @@ class NewsRepository(
     fun getFeedsWithoutCategory(): Flow<List<Feed>> = feedDao.getFeedsWithoutCategory()
     suspend fun getFeedById(id: Long): Feed? = feedDao.getFeedById(id)
     suspend fun getFeedByUrl(url: String): Feed? = feedDao.getFeedByUrl(url)
+    suspend fun getFeedByAddRequestId(addRequestId: String): Feed? =
+        feedDao.getFeedByAddRequestId(addRequestId)
     suspend fun insertFeed(feed: Feed): Long = feedDao.insertFeed(feed)
+    suspend fun insertFeedForAddRequest(feed: Feed): Long = feedDao.insertFeedForAddRequest(feed)
     suspend fun updateFeed(feed: Feed) = feedDao.updateFeed(feed)
     suspend fun deleteFeed(feed: Feed) = feedDao.deleteFeed(feed)
     suspend fun updateFeedLastUpdate(feedId: Long, time: Long) = feedDao.updateLastUpdateTime(feedId, time)

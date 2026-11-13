@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.newsreader.data.dao.ArticleDao
 import com.newsreader.data.dao.CategoryDao
 import com.newsreader.data.dao.FeedDao
@@ -13,7 +15,7 @@ import com.newsreader.data.model.Feed
 
 @Database(
     entities = [Category::class, Feed::class, Article::class],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class NewsReaderDatabase : RoomDatabase() {
@@ -22,6 +24,16 @@ abstract class NewsReaderDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
     
     companion object {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE feeds ADD COLUMN addRequestId TEXT")
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_feeds_addRequestId " +
+                        "ON feeds (addRequestId)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: NewsReaderDatabase? = null
         
@@ -32,7 +44,7 @@ abstract class NewsReaderDatabase : RoomDatabase() {
                     NewsReaderDatabase::class.java,
                     "newsreader_database"
                 )
-                .fallbackToDestructiveMigration()
+                .addMigrations(MIGRATION_3_4)
                 .build()
                 INSTANCE = instance
                 instance

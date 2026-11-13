@@ -62,7 +62,7 @@ class RssSyncServiceTest {
         every { networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns false
     }
 
-    private fun installMockParser(mockParser: RssParser): Any {
+    private fun installMockParser(mockParser: RssParser): Any? {
         val parserField = RssSyncService::class.java.getDeclaredField("parser")
         parserField.isAccessible = true
         val originalParser = parserField.get(RssSyncService)
@@ -70,7 +70,7 @@ class RssSyncServiceTest {
         return originalParser
     }
 
-    private fun restoreParser(originalParser: Any) {
+    private fun restoreParser(originalParser: Any?) {
         val parserField = RssSyncService::class.java.getDeclaredField("parser")
         parserField.isAccessible = true
         parserField.set(RssSyncService, originalParser)

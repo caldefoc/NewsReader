@@ -1,18 +1,26 @@
 package com.newsreader.ui
 
+import android.util.Log
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.onData
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
+import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.action.ViewActions.typeText
 import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isNotChecked
 import androidx.test.espresso.matcher.ViewMatchers.withId
+import androidx.test.espresso.matcher.ViewMatchers.withSpinnerText
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.Configuration
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Category
@@ -25,6 +33,8 @@ import com.newsreader.ui.dialog.EditFeedDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.hamcrest.Matchers.anything
+import org.hamcrest.Matchers.containsString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -39,6 +49,10 @@ class DialogRecreationTest {
     @Before
     fun setUp() {
         application = ApplicationProvider.getApplicationContext()
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            application,
+            Configuration.Builder().setMinimumLoggingLevel(Log.DEBUG).build()
+        )
         runBlocking { application.database.clearAllTables() }
     }
 
@@ -48,10 +62,22 @@ class DialogRecreationTest {
     }
 
     @Test
-    fun editFeedDialog_recreatesWithArgumentsAndReloadsCurrentFeed() {
+    fun editFeedDialog_recreatesWithoutOverwritingUnsavedControls() {
+        runBlocking {
+            application.repository.insertCategory(Category(name = "First category"))
+        }
+        val secondCategoryId = runBlocking {
+            application.repository.insertCategory(Category(name = "Second category"))
+        }
         val feedId = runBlocking {
             application.repository.insertFeed(
-                Feed(name = "Original feed", url = "https://example.com/original.xml")
+                Feed(
+                    name = "Original feed",
+                    displayName = "Original display",
+                    url = "https://example.com/original.xml",
+                    categoryId = secondCategoryId,
+                    downloadAllPictures = true
+                )
             )
         }
 
@@ -61,12 +87,28 @@ class DialogRecreationTest {
                     .show(activity.supportFragmentManager, "edit_feed")
             }
             onView(withId(R.id.feedName)).check(matches(withText("Original feed")))
+            onView(withId(R.id.categorySpinner))
+                .check(matches(withSpinnerText(containsString("Second category"))))
+
+            onView(withId(R.id.feedName)).perform(replaceText("Unsaved feed"), closeSoftKeyboard())
+            onView(withId(R.id.feedDisplayName)).perform(replaceText("Unsaved display"), closeSoftKeyboard())
+            onView(withId(R.id.feedUrl)).perform(replaceText("https://example.com/unsaved.xml"), closeSoftKeyboard())
+            onView(withId(R.id.categorySpinner)).perform(click())
+            onData(anything()).atPosition(1).perform(click())
+            onView(withId(R.id.checkRetrieveFullText)).perform(click())
+            onView(withId(R.id.checkDownloadAllPictures)).perform(click())
+            onView(withId(R.id.checkWifiOnly)).perform(click())
 
             scenario.recreate()
 
-            onView(withId(R.id.feedName)).check(matches(withText("Original feed")))
-            onView(withId(R.id.feedUrl))
-                .check(matches(withText("https://example.com/original.xml")))
+            onView(withId(R.id.feedName)).check(matches(withText("Unsaved feed")))
+            onView(withId(R.id.feedDisplayName)).check(matches(withText("Unsaved display")))
+            onView(withId(R.id.feedUrl)).check(matches(withText("https://example.com/unsaved.xml")))
+            onView(withId(R.id.categorySpinner))
+                .check(matches(withSpinnerText(containsString("First category"))))
+            onView(withId(R.id.checkRetrieveFullText)).check(matches(isChecked()))
+            onView(withId(R.id.checkDownloadAllPictures)).check(matches(isNotChecked()))
+            onView(withId(R.id.checkWifiOnly)).check(matches(isChecked()))
         }
     }
 
@@ -94,7 +136,7 @@ class DialogRecreationTest {
     }
 
     @Test
-    fun editCategoryDialog_recreatesWithArgumentsAndReloadsCurrentCategory() {
+    fun editCategoryDialog_recreatesWithoutOverwritingUnsavedName() {
         val categoryId = runBlocking {
             application.repository.insertCategory(Category(name = "Original category"))
         }
@@ -105,50 +147,67 @@ class DialogRecreationTest {
                     .show(activity.supportFragmentManager, "edit_category")
             }
             onView(withId(R.id.categoryName)).check(matches(withText("Original category")))
+            onView(withId(R.id.categoryName)).perform(replaceText("Unsaved category"), closeSoftKeyboard())
 
             scenario.recreate()
 
-            onView(withId(R.id.categoryName)).check(matches(withText("Original category")))
+            onView(withId(R.id.categoryName)).check(matches(withText("Unsaved category")))
         }
     }
 
     @Test
-    fun addFeedConfirmation_savesWhenHostIsRecreatedImmediately() {
-        val feedUrl = "https://example.invalid/restored-feed.xml"
+    fun addFeedConfirmation_restoresByRequestIdAndUsesDeterministicWorker() {
+        val malformedUrl = "://invalid"
 
         ActivityScenario.launch(ManageFeedsActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 AddFeedDialog().show(activity.supportFragmentManager, "add_feed")
             }
             onView(withId(R.id.feedName)).perform(typeText("Restored feed"), closeSoftKeyboard())
-            onView(withId(R.id.feedUrl)).perform(typeText(feedUrl), closeSoftKeyboard())
+            onView(withId(R.id.feedUrl)).perform(typeText(malformedUrl), closeSoftKeyboard())
 
             onView(withText("Add")).perform(click())
             scenario.recreate()
 
+            val workInfo = runBlocking {
+                withTimeout(5_000) {
+                    var workInfo: WorkInfo?
+                    do {
+                        workInfo = WorkManager.getInstance(application)
+                            .getWorkInfosByTag(RssSyncWorker.ADD_FEED_WORK_TAG)
+                            .get()
+                            .singleOrNull()
+                        if (workInfo == null) delay(25)
+                    } while (workInfo == null)
+                    workInfo
+                }
+            }
+            requireNotNull(WorkManagerTestInitHelper.getTestDriver(application))
+                .setAllConstraintsMet(workInfo.id)
+
             val savedFeed = runBlocking {
-                withTimeout(10_000) {
+                withTimeout(5_000) {
                     var feed: Feed?
                     do {
-                        feed = application.repository.getFeedByUrl(feedUrl)
-                        if (feed == null) delay(50)
+                        feed = application.repository.getFeedByAddRequestId(workInfo.id.toString())
+                        if (feed == null) delay(25)
                     } while (feed == null)
                     feed
                 }
             }
             assertEquals("Restored feed", savedFeed.name)
+            assertEquals(workInfo.id.toString(), savedFeed.addRequestId)
 
             val fetchState = runBlocking {
-                withTimeout(20_000) {
-                    var workInfo: WorkInfo?
+                withTimeout(5_000) {
+                    var currentInfo: WorkInfo?
                     do {
-                        workInfo = WorkManager.getInstance(application)
-                            .getWorkInfosForUniqueWork(RssSyncWorker.workNameForFeed(savedFeed.id))
+                        currentInfo = WorkManager.getInstance(application)
+                            .getWorkInfoById(workInfo.id)
                             .get()
-                            .firstOrNull()
-                        if (workInfo?.state?.isFinished != true) delay(50)
-                    } while (workInfo?.state?.isFinished != true)
-                    workInfo.state
+                        if (currentInfo?.state?.isFinished != true) delay(25)
+                    } while (currentInfo?.state?.isFinished != true)
+                    currentInfo.state
                 }
             }
             assertEquals(WorkInfo.State.FAILED, fetchState)

@@ -21,17 +21,17 @@ import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Feed
 import com.newsreader.data.repository.NewsRepository
-import com.newsreader.service.RssSyncWorker
 import com.newsreader.ui.dialog.AddFeedDialog
 import com.newsreader.ui.dialog.EditFeedDialog
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 class ManageFeedsActivity : AppCompatActivity() {
 
     private lateinit var repository: NewsRepository
     private lateinit var adapter: FeedListAdapter
     private var feeds = listOf<Feed>()
-    private val observedFeedSyncs = mutableSetOf<Long>()
+    private val observedFeedSyncs = mutableSetOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
@@ -59,30 +59,30 @@ class ManageFeedsActivity : AppCompatActivity() {
         }
 
         registerDialogResultListeners()
-        savedInstanceState?.getLongArray(STATE_OBSERVED_FEED_SYNCS)?.forEach(::observeFeedSync)
+        savedInstanceState?.getStringArray(STATE_OBSERVED_FEED_SYNCS)
+            ?.map(UUID::fromString)
+            ?.forEach(::observeFeedSync)
         observeFeeds()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putLongArray(STATE_OBSERVED_FEED_SYNCS, observedFeedSyncs.toLongArray())
+        outState.putStringArray(STATE_OBSERVED_FEED_SYNCS, observedFeedSyncs.toTypedArray())
     }
 
     private fun registerDialogResultListeners() {
         supportFragmentManager.setFragmentResultListener(AddFeedDialog.REQUEST_KEY, this) { _, result ->
             val feedId = result.getLong(AddFeedDialog.EXTRA_FEED_ID, NO_ID)
-            if (feedId == NO_ID) return@setFragmentResultListener
+            val workId = result.getString(AddFeedDialog.EXTRA_WORK_ID)?.let(UUID::fromString)
+            if (feedId == NO_ID || workId == null) return@setFragmentResultListener
             Toast.makeText(this, "Feed saved. Fetching articles…", Toast.LENGTH_SHORT).show()
-            observeFeedSync(feedId)
+            observeFeedSync(workId)
         }
         supportFragmentManager.setFragmentResultListener(EditFeedDialog.REQUEST_KEY, this) { _, result ->
             val feedId = result.getLong(EditFeedDialog.EXTRA_FEED_ID, NO_ID)
             if (feedId == NO_ID) return@setFragmentResultListener
             if (result.getBoolean(EditFeedDialog.EXTRA_DELETED)) {
-                lifecycleScope.launch {
-                    repository.getFeedById(feedId)?.let { repository.deleteFeed(it) }
-                    Toast.makeText(this@ManageFeedsActivity, "Feed deleted", Toast.LENGTH_SHORT).show()
-                }
+                Toast.makeText(this, "Feed deleted", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, "Feed updated", Toast.LENGTH_SHORT).show()
             }
@@ -101,12 +101,12 @@ class ManageFeedsActivity : AppCompatActivity() {
         }
     }
 
-    private fun observeFeedSync(feedId: Long) {
-        if (!observedFeedSyncs.add(feedId)) return
+    private fun observeFeedSync(workId: UUID) {
+        if (!observedFeedSyncs.add(workId.toString())) return
         WorkManager.getInstance(this)
-            .getWorkInfosForUniqueWorkLiveData(RssSyncWorker.workNameForFeed(feedId))
-            .observe(this) { workInfos ->
-                when (workInfos.firstOrNull()?.state) {
+            .getWorkInfoByIdLiveData(workId)
+            .observe(this) { workInfo ->
+                when (workInfo?.state) {
                     WorkInfo.State.SUCCEEDED -> Toast.makeText(
                         this,
                         "Feed saved and fetched successfully",

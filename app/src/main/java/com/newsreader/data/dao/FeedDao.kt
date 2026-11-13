@@ -23,9 +23,22 @@ interface FeedDao {
     
     @Query("SELECT * FROM feeds WHERE url = :url")
     suspend fun getFeedByUrl(url: String): Feed?
+
+    @Query("SELECT * FROM feeds WHERE addRequestId = :addRequestId LIMIT 1")
+    suspend fun getFeedByAddRequestId(addRequestId: String): Feed?
     
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFeed(feed: Feed): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNewFeed(feed: Feed): Long
+
+    @Transaction
+    suspend fun insertFeedForAddRequest(feed: Feed): Long {
+        val requestId = requireNotNull(feed.addRequestId)
+        getFeedByAddRequestId(requestId)?.let { return it.id }
+        return insertNewFeed(feed)
+    }
     
     @Update
     suspend fun updateFeed(feed: Feed)

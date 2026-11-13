@@ -7,6 +7,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.lang.reflect.Method
 
 @RunWith(AndroidJUnit4::class)
@@ -229,18 +230,18 @@ class RssParserTest {
         assertTrue(articles[0].pubDate > 0)
     }
 
-    // --- Network tests (mocked via parseFeed suspend function) ---
+    // --- Network tests ---
 
     @Test
-    fun parseFeedReturnsEmptyOnNetworkError() = runBlocking {
-        val (feed, articles) = parser.parseFeed("http://invalid-url-that-does-not-exist.test")
-        assertNull(feed)
-        assertTrue(articles.isEmpty())
+    fun parseFeedPropagatesNetworkError() {
+        assertThrows(IOException::class.java) {
+            runBlocking { parser.parseFeed("http://127.0.0.1:1") }
+        }
     }
 
     @Test
     fun fetchFullContentReturnsEmptyOnNetworkError() = runBlocking {
-        val result = parser.fetchFullContent("http://invalid-url-that-does-not-exist.test")
+        val result = parser.fetchFullContent("http://127.0.0.1:1")
         assertEquals("", result)
     }
 }

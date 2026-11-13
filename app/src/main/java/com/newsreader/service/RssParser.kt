@@ -3,10 +3,12 @@ package com.newsreader.service
 import android.util.Log
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Feed
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
+import java.io.IOException
 import java.io.InputStream
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -30,8 +32,13 @@ class RssParser {
             connection.getInputStream().use { inputStream ->
                 parseRssFeed(inputStream, url, feedId)
             }
-        } catch (e: Exception) {
-            Log.e("RssParser", "Error parsing feed: $url", e)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IOException) {
+            Log.e("RssParser", "Network error parsing feed: $url", error)
+            throw error
+        } catch (error: Exception) {
+            Log.e("RssParser", "Error parsing feed: $url", error)
             Pair(null, emptyList())
         }
     }
@@ -133,6 +140,8 @@ class RssParser {
         for (format in dateFormats) {
             try {
                 return format.parse(dateString)?.time
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 // Try next format
             }
@@ -146,8 +155,10 @@ class RssParser {
             connection.connectTimeout = 10000
             connection.readTimeout = 10000
             connection.getInputStream().bufferedReader().use { it.readText() }
-        } catch (e: Exception) {
-            Log.e("RssParser", "Error fetching full content: $url", e)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("RssParser", "Error fetching full content: $url", error)
             ""
         }
     }

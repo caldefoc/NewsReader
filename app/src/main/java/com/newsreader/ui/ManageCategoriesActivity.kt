@@ -69,14 +69,7 @@ class ManageCategoriesActivity : AppCompatActivity() {
             val categoryId = result.getLong(EditCategoryDialog.EXTRA_CATEGORY_ID, NO_ID)
             if (categoryId == NO_ID) return@setFragmentResultListener
             if (result.getBoolean(EditCategoryDialog.EXTRA_DELETED)) {
-                lifecycleScope.launch {
-                    repository.getCategoryById(categoryId)?.let { repository.deleteCategory(it) }
-                    Toast.makeText(
-                        this@ManageCategoriesActivity,
-                        "Category deleted",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+                Toast.makeText(this, "Category deleted", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, "Category updated", Toast.LENGTH_SHORT).show()
             }

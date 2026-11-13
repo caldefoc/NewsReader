@@ -15,7 +15,10 @@ import androidx.room.PrimaryKey
             onDelete = ForeignKey.SET_NULL
         )
     ],
-    indices = [Index(value = ["categoryId"])]
+    indices = [
+        Index(value = ["categoryId"]),
+        Index(value = ["addRequestId"], unique = true)
+    ]
 )
 data class Feed(
     @PrimaryKey(autoGenerate = true)
@@ -29,7 +32,8 @@ data class Feed(
     val downloadAllPictures: Boolean = false,
     val wifiOnly: Boolean = false,
     val lastUpdateTime: Long = 0,
-    val description: String = ""
+    val description: String = "",
+    val addRequestId: String? = null
 ) {
     /**
      * Returns the display name if set, otherwise falls back to the full name
