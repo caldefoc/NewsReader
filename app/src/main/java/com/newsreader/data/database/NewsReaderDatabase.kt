@@ -14,7 +14,7 @@ import com.newsreader.data.model.Feed
 @Database(
     entities = [Category::class, Feed::class, Article::class],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class NewsReaderDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
