@@ -28,6 +28,7 @@ local.properties
 # Tooling
 .qoder/
 .vscode/
+.worktrees/
 
 # OS-specific files
 .DS_Store
