@@ -9,6 +9,7 @@ import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.newsreader.R
+import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.ui.MainActivity
 
 object NotificationService {
@@ -30,8 +31,8 @@ object NotificationService {
     }
     
     fun showNotification(context: Context, title: String, message: String, count: Int) {
-        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("notifications_enabled", true)) {
+        val settings = SettingsRepository(context)
+        if (!settings.notificationsEnabled) {
             return
         }
         
@@ -50,11 +51,11 @@ object NotificationService {
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
         
-        if (prefs.getBoolean("notification_sound", true)) {
+        if (settings.notificationSound) {
             builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
         }
         
-        if (prefs.getBoolean("notification_vibrate", true)) {
+        if (settings.notificationVibrate) {
             builder.setVibrate(longArrayOf(0, 250, 250, 250))
         }
         

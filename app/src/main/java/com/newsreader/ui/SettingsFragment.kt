@@ -11,6 +11,7 @@ import androidx.preference.*
 import androidx.preference.PreferenceManager
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
+import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.service.OpmlManager
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -44,10 +45,9 @@ class SettingsFragment : PreferenceFragmentCompat(),
         findPreference<ListPreference>("update_interval")?.let { pref ->
             pref.summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
                 try {
-                    val index = preference.findIndexOfValue(preference.value)
-                    if (index >= 0) preference.entries[index] else "Not set"
+                    listPreferenceSummary(preference.value, preference.entries, preference.entryValues)
                 } catch (e: Exception) {
-                    "Not set"
+                    NOT_SET_SUMMARY
                 }
             }
         }
@@ -55,10 +55,9 @@ class SettingsFragment : PreferenceFragmentCompat(),
         findPreference<ListPreference>("cache_keep_days")?.let { pref ->
             pref.summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
                 try {
-                    val index = preference.findIndexOfValue(preference.value)
-                    if (index >= 0) preference.entries[index] else "Not set"
+                    listPreferenceSummary(preference.value, preference.entries, preference.entryValues)
                 } catch (e: Exception) {
-                    "Not set"
+                    NOT_SET_SUMMARY
                 }
             }
         }
@@ -66,10 +65,9 @@ class SettingsFragment : PreferenceFragmentCompat(),
         findPreference<ListPreference>("auto_cleanup_days")?.let { pref ->
             pref.summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
                 try {
-                    val index = preference.findIndexOfValue(preference.value)
-                    if (index >= 0) preference.entries[index] else "Not set"
+                    listPreferenceSummary(preference.value, preference.entries, preference.entryValues)
                 } catch (e: Exception) {
-                    "Not set"
+                    NOT_SET_SUMMARY
                 }
             }
         }
@@ -184,13 +182,11 @@ class SettingsFragment : PreferenceFragmentCompat(),
         val ctx = requireContext()
         lifecycleScope.launch {
             try {
-                val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-                val keepDaysStr = prefs.getString("cache_keep_days", "7") ?: "7"
-                if (keepDaysStr == "never") {
+                val keepDays = SettingsRepository(ctx).cacheKeepDays
+                if (keepDays == null) {
                     Toast.makeText(ctx, "Cache cleanup is disabled (Keep Read Items = Never)", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                val keepDays = keepDaysStr.toIntOrNull() ?: 7
                 val cutoffTime = System.currentTimeMillis() - (keepDays * 24 * 60 * 60 * 1000L)
                 repository.deleteOldReadArticles(cutoffTime)
                 Toast.makeText(ctx, "Cache cleaned", Toast.LENGTH_SHORT).show()
@@ -233,5 +229,22 @@ class SettingsFragment : PreferenceFragmentCompat(),
     override fun onPause() {
         super.onPause()
         preferenceScreen.sharedPreferences?.unregisterOnSharedPreferenceChangeListener(this)
+    }
+
+    companion object {
+        private const val NOT_SET_SUMMARY = "Not set"
+
+        /**
+         * Mirrors ListPreference.findIndexOfValue, which compares the stored value against the entry
+         * values from the last one backwards, so the summary stays what the dialog would tick.
+         */
+        internal fun listPreferenceSummary(
+            value: String?,
+            entries: Array<out CharSequence>?,
+            entryValues: Array<out CharSequence>?
+        ): CharSequence {
+            val index = entryValues?.indexOfLast { it == value } ?: -1
+            return if (index >= 0 && entries != null && index < entries.size) entries[index] else NOT_SET_SUMMARY
+        }
     }
 }

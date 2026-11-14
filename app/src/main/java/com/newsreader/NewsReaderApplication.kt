@@ -2,6 +2,7 @@ package com.newsreader
 
 import android.app.Application
 import com.newsreader.data.database.NewsReaderDatabase
+import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.data.repository.NewsRepository
 import com.newsreader.service.NotificationService
 
@@ -18,6 +19,10 @@ class NewsReaderApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+
+        // Older builds wrote switches into a "settings" file that nothing reads any more: copy what is
+        // still there before the defaults below are stamped, so a default never masks a user's value.
+        SettingsRepository.migrateLegacy(this)
 
         // Set default preference values only if not already set
         androidx.preference.PreferenceManager.setDefaultValues(this, R.xml.preferences, false)

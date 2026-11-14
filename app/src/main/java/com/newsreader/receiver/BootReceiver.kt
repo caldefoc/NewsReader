@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.service.RssSyncWorker
 import java.util.concurrent.TimeUnit
 
@@ -16,11 +17,10 @@ class BootReceiver : BroadcastReceiver() {
     }
     
     private fun scheduleSync(context: Context) {
-        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("auto_update", true)) {
-            val interval = prefs.getLong("update_interval", 3600000L)
+        val settings = SettingsRepository(context)
+        if (settings.autoUpdateEnabled) {
             val workRequest = PeriodicWorkRequestBuilder<RssSyncWorker>(
-                interval, TimeUnit.MILLISECONDS
+                settings.updateIntervalMillis, TimeUnit.MILLISECONDS
             ).build()
             WorkManager.getInstance(context).enqueue(workRequest)
         }

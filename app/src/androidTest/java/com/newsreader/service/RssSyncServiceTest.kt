@@ -48,8 +48,10 @@ class RssSyncServiceTest {
         every { networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } returns true
         every { networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns true
 
-        // Default: wifi_only is false
-        every { context.getSharedPreferences("settings", Context.MODE_PRIVATE) } returns sharedPreferences
+        // Default: wifi_only is false. Sync reads it through the typed repository, which opens the
+        // default preference file rather than the retired "settings" file.
+        every { context.packageName } returns "com.newsreader"
+        every { context.getSharedPreferences(any(), Context.MODE_PRIVATE) } returns sharedPreferences
         every { sharedPreferences.getBoolean("wifi_only", false) } returns false
         // Default: notifications are off, so NotificationService.showNotification returns at its very
         // first check. Without this stub the unstubbed preference call throws inside syncFeed, the

@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import android.util.Log
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Feed
+import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.data.repository.NewsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,8 +23,7 @@ object RssSyncService {
         }
         
         val feeds = repository.getAllFeedsSync()
-        val wifiOnly = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-            .getBoolean("wifi_only", false)
+        val wifiOnly = SettingsRepository(context).wifiOnly
         
         if (wifiOnly && !isWifiConnected(context)) {
             Log.d("RssSyncService", "WiFi only mode and not on WiFi")
