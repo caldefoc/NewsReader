@@ -162,14 +162,20 @@ class SettingsFragment : PreferenceFragmentCompat(),
     }
 
     private fun exportOpml() {
+        val ctx = requireContext()
         lifecycleScope.launch {
-            val feeds = repository.getAllFeedsSync()
-            val categories = repository.getAllCategoriesSync()
-            val filePath = OpmlManager.exportOpml(requireContext(), feeds, categories)
-            if (filePath != null) {
-                Toast.makeText(requireContext(), "OPML exported to Downloads folder\n$filePath", Toast.LENGTH_LONG).show()
-            } else {
-                Toast.makeText(requireContext(), "Failed to export OPML", Toast.LENGTH_SHORT).show()
+            try {
+                val feeds = repository.getAllFeedsSync()
+                val categories = repository.getAllCategoriesSync()
+                val filePath = OpmlManager.exportOpml(ctx, feeds, categories)
+                if (filePath != null) {
+                    Toast.makeText(ctx, "OPML exported to Downloads folder\n$filePath", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(ctx, "Failed to export OPML", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsFragment", "Error exporting OPML", e)
+                Toast.makeText(ctx, "Failed to export OPML: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -199,10 +205,22 @@ class SettingsFragment : PreferenceFragmentCompat(),
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 100 && data != null) {
             val ctx = requireContext()
-            data.data?.let { uri ->
-                lifecycleScope.launch {
-                    OpmlManager.importOpml(ctx, uri, repository)
-                    Toast.makeText(requireContext(), "OPML imported", Toast.LENGTH_SHORT).show()
+            val uri = data.data
+            if (uri == null) {
+                Toast.makeText(ctx, "No OPML file selected", Toast.LENGTH_SHORT).show()
+                return
+            }
+            lifecycleScope.launch {
+                try {
+                    val result = OpmlManager.importOpml(ctx, uri, repository)
+                    Toast.makeText(
+                        ctx,
+                        OpmlManager.formatImportSummary(result),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (e: Exception) {
+                    android.util.Log.e("SettingsFragment", "Error importing OPML", e)
+                    Toast.makeText(ctx, "Failed to import OPML: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }

@@ -1,5 +1,7 @@
 package com.newsreader.data.repository
 
+import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import com.newsreader.data.dao.ArticleDao
 import com.newsreader.data.dao.CategoryDao
 import com.newsreader.data.dao.FeedDao
@@ -11,8 +13,17 @@ import kotlinx.coroutines.flow.Flow
 class NewsRepository(
     private val categoryDao: CategoryDao,
     private val feedDao: FeedDao,
-    private val articleDao: ArticleDao
+    private val articleDao: ArticleDao,
+    private val database: RoomDatabase? = null
 ) {
+    /**
+     * Runs [block] as ONE database transaction when this repository was built with its database, so a
+     * grouped write such as an OPML import either fully applies or leaves the tables untouched. Without
+     * a database handle (unit tests over mocked DAOs) the block simply runs as-is.
+     */
+    suspend fun <T> withTransaction(block: suspend () -> T): T =
+        if (database != null) database.withTransaction(block) else block()
+
     // Categories
     fun getAllCategories(): Flow<List<Category>> = categoryDao.getAllCategories()
     suspend fun getAllCategoriesSync(): List<Category> = categoryDao.getAllCategoriesSync()

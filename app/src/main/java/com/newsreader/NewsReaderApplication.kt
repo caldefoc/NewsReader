@@ -11,7 +11,8 @@ class NewsReaderApplication : Application() {
         NewsRepository(
             database.categoryDao(),
             database.feedDao(),
-            database.articleDao()
+            database.articleDao(),
+            database
         )
     }
 

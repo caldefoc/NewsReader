@@ -1,129 +1,592 @@
 package com.newsreader.service
 
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.newsreader.data.dao.FeedDao
+import com.newsreader.data.database.NewsReaderDatabase
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
-import org.junit.Assert.*
+import com.newsreader.data.repository.NewsRepository
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.lang.reflect.Method
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 
+/**
+ * OPML is the only lossless interchange the app offers, so every branch of the plan's bullet list is
+ * pinned here: the pure `parseOpml`/`writeOpml` functions must round-trip hierarchy and special
+ * characters without touching Android effects, and the import layer must dedupe, validate, and write
+ * atomically while reporting imported/skipped/failed counts.
+ */
+@RunWith(RobolectricTestRunner::class)
 class OpmlManagerTest {
 
-    private lateinit var generateOpmlMethod: Method
+    private lateinit var context: Context
+    private lateinit var database: NewsReaderDatabase
 
     @Before
     fun setup() {
-        // For Kotlin `object`, methods are instance methods on the singleton
-        generateOpmlMethod = OpmlManager::class.java.getDeclaredMethod(
-            "generateOpml", List::class.java, List::class.java
-        )
-        generateOpmlMethod.isAccessible = true
+        context = ApplicationProvider.getApplicationContext()
+        database = Room.inMemoryDatabaseBuilder(context, NewsReaderDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
     }
 
-    private fun invokeGenerateOpml(feeds: List<Feed>, categories: List<Category>): String {
-        return generateOpmlMethod.invoke(OpmlManager, feeds, categories) as String
+    @After
+    fun teardown() {
+        database.close()
     }
 
-    // --- generateOpml: Happy path ---
+    private fun repositoryWith(db: NewsReaderDatabase = database, feedDao: FeedDao = db.feedDao()) =
+        NewsRepository(db.categoryDao(), feedDao, db.articleDao(), db)
+
+    private fun stream(xml: String): InputStream =
+        ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8))
+
+    private fun writeToString(feeds: List<Feed>, categories: List<Category>): String {
+        val output = ByteArrayOutputStream()
+        OpmlManager.writeOpml(output, feeds, categories)
+        return String(output.toByteArray(), Charsets.UTF_8)
+    }
+
+    private fun parseOf(xml: String): OpmlImport = OpmlManager.parseOpml(stream(xml))
+
+    // ------------------------------------------------------------------ parse: hierarchy
 
     @Test
-    fun generateOpmlWithFeedsAndCategories() {
-        val categories = listOf(Category(id = 1, name = "Tech"))
+    fun parseOpmlKeepsCategoryPathForNestedOutlines() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <opml version="2.0"><head><title>Nested</title></head><body>
+              <outline text="News">
+                <outline text="Tech">
+                  <outline type="rss" text="Ars" xmlUrl="https://arstechnica.com/feed"/>
+                </outline>
+              </outline>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(1, parsed.feeds.size)
+        assertEquals("Ars", parsed.feeds[0].name)
+        assertEquals(listOf("News", "Tech"), parsed.feeds[0].categoryPath)
+    }
+
+    @Test
+    fun parseOpmlKeepsCategoryForSiblingFeedsAfterClosedFeedOutline() {
+        val xml = """
+            <opml version="2.0"><head><title>Siblings</title></head><body>
+              <outline text="Tech">
+                <outline type="rss" text="First" xmlUrl="https://a.example.com/feed"/>
+                <outline type="rss" text="Second" xmlUrl="https://b.example.com/feed"/>
+              </outline>
+              <outline text="Music">
+                <outline type="rss" text="Third" xmlUrl="https://c.example.com/feed"/>
+              </outline>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(listOf("Tech", "Tech", "Music"), parsed.feeds.map { it.categoryPath.lastOrNull() })
+        assertEquals(listOf("First", "Second", "Third"), parsed.feeds.map { it.name })
+    }
+
+    @Test
+    fun parseOpmlPopsCategoryAtItsOwnDepthOnly() {
+        val xml = """
+            <opml version="2.0"><head><title>Deep</title></head><body>
+              <outline text="News">
+                <outline text="Tech">
+                  <outline type="rss" text="Inside" xmlUrl="https://inside.example.com/feed"/>
+                </outline>
+                <outline type="rss" text="StillNews" xmlUrl="https://news.example.com/feed"/>
+              </outline>
+              <outline type="rss" text="TopLevel" xmlUrl="https://top.example.com/feed"/>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(listOf("News", "Tech"), parsed.feeds[0].categoryPath)
+        assertEquals(listOf("News"), parsed.feeds[1].categoryPath)
+        assertEquals(emptyList<String>(), parsed.feeds[2].categoryPath)
+    }
+
+    @Test
+    fun parseOpmlRecordsUncategorizedFeedsWithEmptyPath() {
+        val xml = """
+            <opml version="2.0"><head><title>Flat</title></head><body>
+              <outline type="rss" text="Blog" xmlUrl="https://blog.example.com/feed"/>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(1, parsed.feeds.size)
+        assertEquals(emptyList<String>(), parsed.feeds[0].categoryPath)
+    }
+
+    @Test
+    fun parseOpmlTreatsOutlineWithoutXmlUrlAsCategory() {
+        val xml = """
+            <opml version="2.0"><head><title>Cats</title></head><body>
+              <outline text="Empty"></outline>
+              <outline title="ByTitleOnly"><outline type="rss" text="F" xmlUrl="https://f.example.com"/></outline>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertTrue(parsed.categories.map { it.name }.containsAll(listOf("Empty", "ByTitleOnly")))
+        assertEquals(listOf("ByTitleOnly"), parsed.feeds[0].categoryPath)
+    }
+
+    // ------------------------------------------------------------------ parse: feed typing
+
+    @Test
+    fun parseOpmlAcceptsAtomFeedOutline() {
+        val xml = """
+            <opml version="2.0"><head><title>Atom</title></head><body>
+              <outline text="Blogs">
+                <outline type="atom" text="XKCD" xmlUrl="https://xkcd.com/atom.xml" htmlUrl="https://xkcd.com"/>
+              </outline>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(1, parsed.feeds.size)
+        assertEquals("atom", parsed.feeds[0].feedType)
+        assertEquals("https://xkcd.com", parsed.feeds[0].siteUrl)
+        assertEquals("https://xkcd.com/atom.xml", parsed.feeds[0].url)
+    }
+
+    @Test
+    fun parseOpmlTreatsUntypedOutlineWithXmlUrlAsFeed() {
+        val xml = """
+            <opml version="2.0"><head><title>Untyped</title></head><body>
+              <outline text="No Type" xmlUrl="https://no-type.example.com/feed"/>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(1, parsed.feeds.size)
+        assertEquals("https://no-type.example.com/feed", parsed.feeds[0].url)
+        assertNull(parsed.feeds[0].feedType)
+    }
+
+    @Test
+    fun parseOpmlPrefersTextAndFallsBackToTitle() {
+        val xml = """
+            <opml version="2.0"><head><title>Names</title></head><body>
+              <outline type="rss" text="Display" title="Stable" xmlUrl="https://both.example.com/feed"/>
+              <outline type="rss" title="TitleOnly" xmlUrl="https://title-only.example.com/feed"/>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals("Display", parsed.feeds[0].name)
+        assertEquals("Stable", parsed.feeds[0].title)
+        assertEquals("TitleOnly", parsed.feeds[1].name)
+        assertEquals("TitleOnly", parsed.feeds[1].title)
+    }
+
+    @Test
+    fun parseOpmlReadsAttributesFromNamespaceAwareDocument() {
+        val xml = """
+            <opml xmlns="http://opml.org/spec2" version="2.0"><head><title>NS</title></head><body>
+              <outline text="News">
+                <outline type="rss" text="NsFeed" xmlUrl="https://ns.example.com/feed"/>
+              </outline>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(1, parsed.feeds.size)
+        assertEquals("NsFeed", parsed.feeds[0].name)
+        assertEquals(listOf("News"), parsed.feeds[0].categoryPath)
+    }
+
+    @Test
+    fun parseOpmlStopsAtFeedCapAndMarksTruncation() {
+        val feeds = (1..(OpmlManager.MAX_FEEDS + 5)).joinToString("\n") { index ->
+            """    <outline type="rss" text="Feed $index" xmlUrl="https://example.com/feed-$index.xml"/>"""
+        }
+        val xml = "<opml version=\"2.0\"><head><title>Bulk</title></head><body>\n$feeds\n</body></opml>"
+
+        val parsed = parseOf(xml)
+
+        assertEquals(OpmlManager.MAX_FEEDS, parsed.feeds.size)
+        assertTrue(parsed.truncated)
+    }
+
+    @Test
+    fun parseOpmlDoesNotMarkTruncationBelowTheCap() {
+        val feeds = (1..20).joinToString("\n") { index ->
+            """    <outline type="rss" text="Feed $index" xmlUrl="https://example.com/feed-$index.xml"/>"""
+        }
+        val xml = "<opml version=\"2.0\"><head><title>Small</title></head><body>\n$feeds\n</body></opml>"
+
+        val parsed = parseOf(xml)
+
+        assertEquals(20, parsed.feeds.size)
+        assertFalse(parsed.truncated)
+    }
+
+    // ------------------------------------------------------------------ write: escaping
+
+    @Test
+    fun writeOpmlEscapesAmpersandInsteadOfEmittingInvalidXml() {
+        val xml = writeToString(
+            feeds = listOf(Feed(id = 1, name = "Tom & Jerry", url = "https://example.com/t&j.xml")),
+            categories = emptyList()
+        )
+
+        assertTrue("ampersand must be escaped as &amp;: $xml", xml.contains("&amp;"))
+        assertFalse("raw unescaped name leaked into the document", xml.contains("Tom & Jerry"))
+    }
+
+    @Test
+    fun writeOpmlEscapesMarkupAndAmpersandAndReadsQuotesBack() {
+        val xml = writeToString(
+            feeds = listOf(
+                Feed(
+                    id = 1,
+                    name = "He said \"hi\" <b>&</b>",
+                    url = "https://example.com/feed?x=1&y=2"
+                )
+            ),
+            categories = emptyList()
+        )
+
+        assertFalse("markup must not survive raw", xml.contains("<b>"))
+        assertTrue("ampersand must be escaped", xml.contains("&amp;"))
+        // Whatever quoting the serializer picks, the document has to read back with the exact values.
+        val parsed = parseOf(xml).feeds.single()
+        assertEquals("He said \"hi\" <b>&</b>", parsed.name)
+        assertEquals("https://example.com/feed?x=1&y=2", parsed.url)
+    }
+
+    @Test
+    fun writeOpmlRoundTripsSpecialCharactersAndNonAsciiNames() {
+        val names = listOf(
+            "Tom & Jerry",
+            "Quoted \"Feed\" Name",
+            "Angle <b> & Tag",
+            "Café Müller",
+            "新闻阅读器"
+        )
+        val feeds = names.mapIndexed { index, name ->
+            Feed(id = (index + 1).toLong(), name = name, url = "https://example.com/feed-$index.xml")
+        }
+
+        val parsed = parseOf(writeToString(feeds, emptyList()))
+
+        assertEquals(names, parsed.feeds.map { it.name })
+        assertEquals(names, parsed.feeds.map { it.title })
+    }
+
+    // ------------------------------------------------------------------ write: structure
+
+    @Test
+    fun writeOpmlProducesWellFormedDocumentWithHeadAndBody() {
+        val xml = writeToString(emptyList(), emptyList())
+
+        assertTrue(xml.startsWith("<?xml"))
+        assertTrue(xml.contains("<opml"))
+        // The serializer chooses its own attribute quoting, so only the value is pinned here.
+        assertTrue(Regex("version\\s*=\\s*[\"']2\\.0[\"']").containsMatchIn(xml))
+        assertTrue(xml.contains("<head>"))
+        assertTrue(xml.contains("<dateCreated>"))
+        assertTrue(xml.contains("<body>"))
+        assertFalse(xml.contains("xmlUrl="))
+
+        // A document that cannot be parsed back is not an export.
+        val parsed = parseOf(xml)
+        assertTrue(parsed.feeds.isEmpty())
+    }
+
+    @Test
+    fun writeOpmlUsesDisplayNameAsTextAndStableNameAsTitle() {
+        val xml = writeToString(
+            feeds = listOf(
+                Feed(
+                    id = 1,
+                    name = "Ars Technica: Engineering",
+                    displayName = "Ars",
+                    url = "https://arstechnica.com/feed"
+                )
+            ),
+            categories = emptyList()
+        )
+        val parsed = parseOf(xml)
+
+        assertEquals("Ars", parsed.feeds[0].name)
+        assertEquals("Ars Technica: Engineering", parsed.feeds[0].title)
+        assertEquals("https://arstechnica.com/feed", parsed.feeds[0].url)
+        assertEquals("rss", parsed.feeds[0].feedType)
+    }
+
+    @Test
+    fun writeOpmlEmitsUncategorizedFeedsDirectlyUnderBody() {
+        val xml = writeToString(
+            feeds = listOf(Feed(id = 1, name = "Blog", url = "https://blog.example.com/feed")),
+            categories = emptyList()
+        )
+        val parsed = parseOf(xml)
+
+        assertEquals(1, parsed.feeds.size)
+        assertEquals(emptyList<String>(), parsed.feeds[0].categoryPath)
+    }
+
+    @Test
+    fun writeOpmlEmitsEmptyCategoriesAsOutlinesWithoutFeeds() {
+        val xml = writeToString(emptyList(), listOf(Category(id = 1, name = "Empty")))
+
+        val parsed = parseOf(xml)
+
+        assertTrue(parsed.categories.map { it.name }.contains("Empty"))
+        assertTrue(parsed.feeds.isEmpty())
+    }
+
+    @Test
+    fun writeOpmlThenParseOpmlRoundTripsCategoriesAndFeeds() {
+        val categories = listOf(Category(id = 1, name = "Tech"), Category(id = 2, name = "Music"))
         val feeds = listOf(
-            Feed(id = 1, name = "Ars Technica", url = "http://arstechnica.com/rss", categoryId = 1L),
-            Feed(id = 2, name = "TechCrunch", url = "http://techcrunch.com/rss", categoryId = 1L)
+            Feed(id = 1, name = "Ars Technica", url = "https://arstechnica.com/rss", categoryId = 1),
+            Feed(id = 2, name = "TechCrunch", url = "https://techcrunch.com/rss", categoryId = 1),
+            Feed(id = 3, name = "Pitchfork", url = "https://pitchfork.com/rss", categoryId = 2),
+            Feed(id = 4, name = "Loose Blog", url = "https://loose.example.com/rss")
         )
 
-        val result = invokeGenerateOpml(feeds, categories)
+        val parsed = parseOf(writeToString(feeds, categories))
 
-        assertTrue(result.contains("<?xml version=\"1.0\""))
-        assertTrue(result.contains("<opml version=\"1.0\">"))
-        assertTrue(result.contains("<outline text=\"Tech\" title=\"Tech\">"))
-        assertTrue(result.contains("xmlUrl=\"http://arstechnica.com/rss\""))
-        assertTrue(result.contains("xmlUrl=\"http://techcrunch.com/rss\""))
-        assertTrue(result.contains("</opml>"))
+        assertEquals(4, parsed.feeds.size)
+        assertEquals(
+            listOf(listOf("Tech"), listOf("Tech"), listOf("Music"), emptyList()),
+            parsed.feeds.map { it.categoryPath }
+        )
+        assertEquals(feeds.map { it.name }, parsed.feeds.map { it.name })
     }
 
+    // ------------------------------------------------------------------ import: counts, dedupe, validation
+
+    private fun singleFeedDocument(
+        url: String,
+        name: String = "Feed",
+        title: String? = null,
+        categoryPath: List<String> = emptyList()
+    ) = OpmlImport(
+        feeds = listOf(
+            OpmlFeed(
+                name = name,
+                title = title,
+                url = url,
+                feedType = "rss",
+                categoryPath = categoryPath
+            )
+        ),
+        categories = categoryPath.map { OpmlCategory(it, listOf(it)) }
+    )
+
     @Test
-    fun generateOpmlWithUncategorizedFeeds() {
-        val feeds = listOf(
-            Feed(id = 1, name = "Blog", url = "http://blog.com/rss")
+    fun importReportsImportedSkippedAndFailedCounts() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "Good", url = "https://good.example.com/feed"),
+                OpmlFeed(name = "Broken", url = "ftp://bad.example.com/feed"),
+                OpmlFeed(name = "Script", url = "javascript:alert(1)")
+            )
         )
 
-        val result = invokeGenerateOpml(feeds, emptyList())
+        val result = OpmlManager.importOpml(parsed, repository)
 
-        assertTrue(result.contains("xmlUrl=\"http://blog.com/rss\""))
+        assertEquals(1, result.imported)
+        assertEquals(0, result.skipped)
+        assertEquals(2, result.failed)
+        assertEquals(2, result.failures.size)
+        assertEquals(1, database.feedDao().getAllFeedsSync().size)
     }
 
     @Test
-    fun generateOpmlWithMixedFeeds() {
-        val categories = listOf(Category(id = 1, name = "Music"))
-        val feeds = listOf(
-            Feed(id = 1, name = "MusicFeed", url = "http://music.com", categoryId = 1L),
-            Feed(id = 2, name = "UnCat", url = "http://uncat.com")
+    fun importSkipsFeedWhoseUrlAlreadyExists() = runBlocking {
+        val repository = repositoryWith()
+        database.feedDao()
+            .insertFeed(Feed(id = 7, name = "Existing", url = "https://existing.example.com/feed"))
+
+        val result = OpmlManager.importOpml(singleFeedDocument("https://existing.example.com/feed"), repository)
+
+        assertEquals(0, result.imported)
+        assertEquals(1, result.skipped)
+        assertEquals(0, result.failed)
+        assertEquals(1, database.feedDao().getAllFeedsSync().size)
+    }
+
+    @Test
+    fun importMatchesExistingFeedIgnoringCasePortAndTrailingSlash() = runBlocking {
+        val repository = repositoryWith()
+        database.feedDao()
+            .insertFeed(Feed(id = 7, name = "Existing", url = "https://example.com/feed"))
+
+        val result = OpmlManager.importOpml(singleFeedDocument("HTTPS://Example.COM:443/feed/"), repository)
+
+        assertEquals(0, result.imported)
+        assertEquals(1, result.skipped)
+        assertEquals(1, database.feedDao().getAllFeedsSync().size)
+    }
+
+    @Test
+    fun importDeduplicatesRepeatedUrlsInsideOneDocument() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "First", url = "https://twice.example.com/feed"),
+                OpmlFeed(name = "Second", url = "https://twice.example.com/feed"),
+                OpmlFeed(name = "Third", url = " https://twice.example.com/feed ")
+            )
         )
 
-        val result = invokeGenerateOpml(feeds, categories)
+        val result = OpmlManager.importOpml(parsed, repository)
 
-        assertTrue(result.contains("<outline text=\"Music\""))
-        assertTrue(result.contains("xmlUrl=\"http://music.com\""))
-        assertTrue(result.contains("xmlUrl=\"http://uncat.com\""))
+        assertEquals(1, result.imported)
+        assertEquals(2, result.skipped)
+        assertEquals(1, database.feedDao().getAllFeedsSync().size)
     }
 
     @Test
-    fun generateOpmlIncludesDateCreated() {
-        val result = invokeGenerateOpml(emptyList(), emptyList())
-        assertTrue(result.contains("<dateCreated>"))
-    }
+    fun importReusesExistingCategoryByNameInsteadOfDuplicatingIt() = runBlocking {
+        val repository = repositoryWith()
+        val categoryId = database.categoryDao().insertCategory(Category(name = "Tech"))
 
-    // --- generateOpml: Edge cases ---
+        val result = OpmlManager.importOpml(singleFeedDocument("https://a.example.com/feed", categoryPath = listOf("Tech")), repository)
 
-    @Test
-    fun generateOpmlWithEmptyFeedsAndCategories() {
-        val result = invokeGenerateOpml(emptyList(), emptyList())
-
-        assertTrue(result.contains("<opml version=\"1.0\">"))
-        assertTrue(result.contains("<body>"))
-        assertTrue(result.contains("</body>"))
+        assertEquals(1, result.imported)
+        assertEquals(1, database.categoryDao().getAllCategoriesSync().size)
+        val inserted = database.feedDao().getAllFeedsSync().single()
+        assertEquals(categoryId, inserted.categoryId)
     }
 
     @Test
-    fun generateOpmlWithEmptyCategory() {
-        val categories = listOf(Category(id = 1, name = "Empty"))
-        val feeds = emptyList<Feed>()
+    fun importPlacesNestedFeedUnderInnermostCategory() = runBlocking {
+        val repository = repositoryWith()
 
-        val result = invokeGenerateOpml(feeds, categories)
+        OpmlManager.importOpml(
+            singleFeedDocument("https://nested.example.com/feed", categoryPath = listOf("News", "Tech")),
+            repository
+        )
 
-        assertTrue(result.contains("<outline text=\"Empty\""))
-        assertFalse(result.contains("xmlUrl="))
+        val categories = database.categoryDao().getAllCategoriesSync()
+        assertEquals(listOf("Tech"), categories.map { it.name })
+        assertEquals(categories.single().id, database.feedDao().getAllFeedsSync().single().categoryId)
     }
 
     @Test
-    fun generateOpmlWithSpecialCharactersInName() {
-        val feeds = listOf(Feed(id = 1, name = "Tom & Jerry's Feed", url = "http://test.com"))
+    fun importKeepsFeedsWithoutCategoryPathUncategorized() = runBlocking {
+        val repository = repositoryWith()
 
-        val result = invokeGenerateOpml(feeds, emptyList())
-        assertTrue(result.contains("Tom & Jerry"))
+        OpmlManager.importOpml(singleFeedDocument("https://plain.example.com/feed"), repository)
+
+        assertNull(database.feedDao().getAllFeedsSync().single().categoryId)
+        assertTrue(database.categoryDao().getAllCategoriesSync().isEmpty())
     }
 
     @Test
-    fun generateOpmlHasValidStructure() {
-        val result = invokeGenerateOpml(emptyList(), emptyList())
+    fun importStoresStableNameAndDisplayNameSeparately() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(
+                    name = "Ars",
+                    title = "Ars Technica: Engineering",
+                    url = "https://arstechnica.com/rss"
+                )
+            )
+        )
 
-        assertTrue(result.startsWith("<?xml"))
-        assertTrue(result.contains("<opml"))
-        assertTrue(result.contains("<head>"))
-        assertTrue(result.contains("</head>"))
-        assertTrue(result.contains("<body>"))
-        assertTrue(result.contains("</body>"))
-        assertTrue(result.contains("</opml>"))
+        OpmlManager.importOpml(parsed, repository)
+
+        val stored = database.feedDao().getAllFeedsSync().single()
+        assertEquals("Ars Technica: Engineering", stored.name)
+        assertEquals("Ars", stored.displayName)
     }
 
     @Test
-    fun generateOpmlFeedTextAttributeUsesFeedName() {
-        val feeds = listOf(Feed(id = 1, name = "My Feed", url = "http://myfeed.com/rss"))
+    fun importDoesNotCreateCategoriesForFailedEntries() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "Good", url = "https://good.example.com/feed", categoryPath = listOf("Keep")),
+                OpmlFeed(name = "Bad", url = "ftp://bad.example.com/feed", categoryPath = listOf("Drop"))
+            )
+        )
 
-        val result = invokeGenerateOpml(feeds, emptyList())
-        assertTrue(result.contains("text=\"My Feed\""))
+        val result = OpmlManager.importOpml(parsed, repository)
+
+        assertEquals(1, result.imported)
+        assertEquals(1, result.failed)
+        assertEquals(listOf("Keep"), database.categoryDao().getAllCategoriesSync().map { it.name })
+    }
+
+    @Test
+    fun importRollsBackTheWholeTransactionWhenAWriteFails() = runBlocking {
+        val repository = repositoryWith(feedDao = FailOnSecondInsertFeedDao(database.feedDao()))
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "First", url = "https://first.example.com/feed", categoryPath = listOf("News")),
+                OpmlFeed(name = "Second", url = "https://second.example.com/feed", categoryPath = listOf("Music"))
+            )
+        )
+
+        assertThrows(IOException::class.java) {
+            runBlocking { OpmlManager.importOpml(parsed, repository) }
+        }
+
+        assertTrue(database.feedDao().getAllFeedsSync().isEmpty())
+        assertTrue(database.categoryDao().getAllCategoriesSync().isEmpty())
+    }
+
+    @Test
+    fun formatImportSummaryReportsCountsAndFirstFailure() {
+        val summary = OpmlManager.formatImportSummary(
+            OpmlImportResult(imported = 3, skipped = 2, failed = 1, failures = listOf("Bad url: ftp://x"))
+        )
+
+        assertEquals("Imported 3, skipped 2, failed 1. Bad url: ftp://x", summary)
+    }
+
+    @Test
+    fun formatImportSummaryOmitsFailureDetailWhenThereAreNoFailures() {
+        val summary = OpmlManager.formatImportSummary(OpmlImportResult(imported = 1, skipped = 0, failed = 0))
+
+        assertEquals("Imported 1, skipped 0, failed 0", summary)
+    }
+}
+
+/** Delegates to a real Room DAO but fails the second insert so rollback can be observed. */
+private class FailOnSecondInsertFeedDao(private val delegate: FeedDao) : FeedDao by delegate {
+    private var inserts = 0
+
+    override suspend fun insertFeed(feed: Feed): Long {
+        inserts += 1
+        if (inserts == 2) throw IOException("simulated write failure")
+        return delegate.insertFeed(feed)
     }
 }
