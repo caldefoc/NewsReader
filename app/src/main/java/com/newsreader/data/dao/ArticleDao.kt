@@ -6,22 +6,22 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ArticleDao {
-    @Query("SELECT * FROM articles ORDER BY pubDate DESC")
+    @Query("SELECT * FROM articles ORDER BY pubDate DESC, id DESC")
     fun getAllArticles(): Flow<List<Article>>
     
-    @Query("SELECT * FROM articles WHERE feedId = :feedId ORDER BY pubDate DESC")
+    @Query("SELECT * FROM articles WHERE feedId = :feedId ORDER BY pubDate DESC, id DESC")
     fun getArticlesByFeed(feedId: Long): Flow<List<Article>>
     
-    @Query("SELECT * FROM articles WHERE feedId IN (SELECT id FROM feeds WHERE categoryId = :categoryId) ORDER BY pubDate DESC")
+    @Query("SELECT * FROM articles WHERE feedId IN (SELECT id FROM feeds WHERE categoryId = :categoryId) ORDER BY pubDate DESC, id DESC")
     fun getArticlesByCategory(categoryId: Long): Flow<List<Article>>
     
-    @Query("SELECT * FROM articles WHERE feedId IN (SELECT id FROM feeds WHERE categoryId IS NULL) ORDER BY pubDate DESC")
+    @Query("SELECT * FROM articles WHERE feedId IN (SELECT id FROM feeds WHERE categoryId IS NULL) ORDER BY pubDate DESC, id DESC")
     fun getArticlesWithoutCategory(): Flow<List<Article>>
     
-    @Query("SELECT * FROM articles WHERE isFavorite = 1 ORDER BY pubDate DESC")
+    @Query("SELECT * FROM articles WHERE isFavorite = 1 ORDER BY pubDate DESC, id DESC")
     fun getFavoriteArticles(): Flow<List<Article>>
     
-    @Query("SELECT * FROM articles WHERE isRead = 0 ORDER BY pubDate DESC")
+    @Query("SELECT * FROM articles WHERE isRead = 0 ORDER BY pubDate DESC, id DESC")
     fun getUnreadArticles(): Flow<List<Article>>
     
     @Query("SELECT * FROM articles WHERE id = :id")
@@ -30,7 +30,7 @@ interface ArticleDao {
     @Query("SELECT * FROM articles WHERE guid = :guid AND feedId = :feedId")
     suspend fun getArticleByGuid(guid: String, feedId: Long): Article?
     
-    @Query("SELECT * FROM articles ORDER BY pubDate ASC")
+    @Query("SELECT * FROM articles ORDER BY pubDate ASC, id ASC")
     fun getAllArticlesOldestFirst(): Flow<List<Article>>
     
     @Insert(onConflict = OnConflictStrategy.REPLACE)

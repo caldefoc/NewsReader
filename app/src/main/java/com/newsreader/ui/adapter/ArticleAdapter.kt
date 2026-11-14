@@ -82,6 +82,8 @@ class ArticleAdapter(
         }
         
         private fun formatDate(timestamp: Long): String {
+            if (timestamp == 0L) return "Undated"
+
             val date = Date(timestamp)
             val now = Date()
             val diff = now.time - date.time

@@ -143,6 +143,39 @@ class ArticleListViewModelTest {
         verify(exactly = 1) { repository.getArticlesByFeed(7L) }
     }
 
+    @Test
+    fun sortingUsesArticleIdTieBreakerAndStableUndatedPlacement() = runTest(dispatcher) {
+        val undatedFirstId = article(id = 1, title = "Undated first ID", pubDate = 0L)
+        val undatedSecondId = article(id = 2, title = "Undated second ID", pubDate = 0L)
+        val oldest = article(id = 3, title = "Oldest dated", pubDate = 100L)
+        val tiedFirstId = article(id = 4, title = "Tied first ID", pubDate = 200L)
+        val tiedSecondId = article(id = 5, title = "Tied second ID", pubDate = 200L)
+        val repository = mockk<NewsRepository>()
+        every { repository.getAllArticles() } returns flowOf(
+            listOf(tiedFirstId, undatedSecondId, oldest, tiedSecondId, undatedFirstId)
+        )
+        val viewModel = ArticleListViewModel(repository, SavedStateHandle())
+        val states = collectStates(viewModel)
+        runCurrent()
+
+        assertEquals(
+            ArticleListUiState.Content(
+                listOf(tiedSecondId, tiedFirstId, oldest, undatedSecondId, undatedFirstId)
+            ),
+            states.last()
+        )
+
+        viewModel.setNewestFirst(false)
+        runCurrent()
+
+        assertEquals(
+            ArticleListUiState.Content(
+                listOf(undatedFirstId, undatedSecondId, oldest, tiedFirstId, tiedSecondId)
+            ),
+            states.last()
+        )
+    }
+
     private fun TestScope.collectStates(
         viewModel: ArticleListViewModel
     ): MutableList<ArticleListUiState> {

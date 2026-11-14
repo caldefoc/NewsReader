@@ -98,6 +98,27 @@ class ArticleDaoTest {
     }
 
     @Test
+    fun articleOrderingUsesIdTieBreakerAndStableUndatedPlacement() = runBlocking {
+        val feedId = insertTestFeed()
+        articleDao.insertArticles(listOf(
+            Article(id = 5, feedId = feedId, title = "Tied second", link = "", pubDate = 200L, guid = "g5"),
+            Article(id = 2, feedId = feedId, title = "Undated second", link = "", pubDate = 0L, guid = "g2"),
+            Article(id = 3, feedId = feedId, title = "Oldest dated", link = "", pubDate = 100L, guid = "g3"),
+            Article(id = 4, feedId = feedId, title = "Tied first", link = "", pubDate = 200L, guid = "g4"),
+            Article(id = 1, feedId = feedId, title = "Undated first", link = "", pubDate = 0L, guid = "g1")
+        ))
+
+        assertEquals(
+            listOf(5L, 4L, 3L, 2L, 1L),
+            articleDao.getAllArticles().first().map { it.id }
+        )
+        assertEquals(
+            listOf(1L, 2L, 3L, 4L, 5L),
+            articleDao.getAllArticlesOldestFirst().first().map { it.id }
+        )
+    }
+
+    @Test
     fun getArticlesByFeed() = runBlocking {
         val feedId1 = feedDao.insertFeed(Feed(name = "Feed1", url = "http://f1.com"))
         val feedId2 = feedDao.insertFeed(Feed(name = "Feed2", url = "http://f2.com"))

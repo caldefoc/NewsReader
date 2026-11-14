@@ -4,6 +4,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
@@ -15,6 +16,8 @@ import com.google.android.material.appbar.AppBarLayout
 import com.newsreader.BuildConfig
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
+import com.newsreader.data.model.Article
+import com.newsreader.ui.adapter.ArticleAdapter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -22,6 +25,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
@@ -115,6 +119,42 @@ class ReleaseReadinessLayoutTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun articleListDisplaysUndatedForZeroTimestamp() {
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val adapter = ArticleAdapter(onItemClick = {}, onFavoriteClick = {})
+                val holder = adapter.onCreateViewHolder(FrameLayout(activity), 0)
+
+                holder.bind(
+                    Article(
+                        feedId = 1L,
+                        title = "Unknown publication date",
+                        link = "https://example.com/undated",
+                        pubDate = 0L
+                    )
+                )
+
+                assertEquals(
+                    "Undated",
+                    holder.itemView.findViewById<TextView>(R.id.articleDate).text.toString()
+                )
+            }
+        }
+    }
+
+    @Test
+    fun articleDetailDisplaysUndatedForZeroTimestamp() {
+        val activity = Robolectric.buildActivity(ArticleDetailActivity::class.java).get()
+        val formatDate = ArticleDetailActivity::class.java.getDeclaredMethod(
+            "formatDate",
+            Long::class.javaPrimitiveType
+        )
+        formatDate.isAccessible = true
+
+        assertEquals("Undated", formatDate.invoke(activity, 0L))
     }
 
     private fun assertContentFillsSpaceBelowAppBar(activity: AppCompatActivity, content: View) {

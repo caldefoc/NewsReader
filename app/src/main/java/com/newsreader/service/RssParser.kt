@@ -11,19 +11,8 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.IOException
 import java.io.InputStream
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.*
 
 class RssParser {
-    private val dateFormats = listOf(
-        SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US),
-        SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US),
-        SimpleDateFormat("dd MMM yyyy HH:mm:ss Z", Locale.US),
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US),
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US),
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-    )
-    
     suspend fun parseFeed(url: String, feedId: Long = 0): Pair<Feed?, List<Article>> = withContext(Dispatchers.IO) {
         try {
             val connection = URL(url).openConnection()
@@ -118,7 +107,7 @@ class RssParser {
         val link = item["link"] ?: ""
         val description = item["description"] ?: ""
         val pubDateStr = item["pubDate"] ?: ""
-        val pubDate = parseDate(pubDateStr) ?: System.currentTimeMillis()
+        val pubDate = FeedDateParser.parseToEpochMillis(pubDateStr) ?: 0L
         val author = item["author"] ?: ""
         val guid = item["guid"] ?: link.ifEmpty { "${title}_$pubDate" }
         
@@ -132,21 +121,6 @@ class RssParser {
             author = author,
             guid = guid
         )
-    }
-    
-    private fun parseDate(dateString: String): Long? {
-        if (dateString.isEmpty()) return null
-        
-        for (format in dateFormats) {
-            try {
-                return format.parse(dateString)?.time
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                // Try next format
-            }
-        }
-        return null
     }
     
     suspend fun fetchFullContent(url: String): String = withContext(Dispatchers.IO) {

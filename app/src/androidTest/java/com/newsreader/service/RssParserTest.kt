@@ -209,14 +209,14 @@ class RssParserTest {
     }
 
     @Test
-    fun parseUnrecognizedDateFormatUsesCurrentTime() {
+    fun parseUnrecognizedDateFormatUsesUndatedSentinel() {
         val xml = """<?xml version="1.0"?>
             <rss version="2.0"><channel><title>F</title>
             <item><title>A</title><link/><pubDate>not-a-date</pubDate><guid>g</guid></item>
             </channel></rss>"""
 
         val (_, articles) = invokeParseRssFeed(xml)
-        assertTrue(articles[0].pubDate > 0)
+        assertEquals(0L, articles[0].pubDate)
     }
 
     @Test
@@ -227,7 +227,7 @@ class RssParserTest {
             </channel></rss>"""
 
         val (_, articles) = invokeParseRssFeed(xml)
-        assertTrue(articles[0].pubDate > 0)
+        assertEquals(0L, articles[0].pubDate)
     }
 
     // --- Network tests ---

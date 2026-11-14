@@ -129,6 +129,8 @@ class ArticleDetailActivity : AppCompatActivity() {
     }
 
     private fun formatDate(timestamp: Long): String {
+        if (timestamp == 0L) return "Undated"
+
         val date = java.util.Date(timestamp)
         return java.text.SimpleDateFormat("MMM dd, yyyy 'at' HH:mm", java.util.Locale.getDefault()).format(date)
     }
