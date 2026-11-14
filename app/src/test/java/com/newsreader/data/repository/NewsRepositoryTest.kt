@@ -302,10 +302,10 @@ class NewsRepositoryTest {
 
     @Test
     fun deleteOldReadArticlesDelegatesToDao() = runBlocking {
-        coEvery { articleDao.deleteOldReadArticles(5000L) } just Runs
+        coEvery { articleDao.deleteOldReadArticles(5000L, keepFavorites = true) } just Runs
 
-        repository.deleteOldReadArticles(5000L)
-        coVerify { articleDao.deleteOldReadArticles(5000L) }
+        repository.deleteOldReadArticles(5000L, keepFavorites = true)
+        coVerify { articleDao.deleteOldReadArticles(5000L, true) }
     }
 
     @Test

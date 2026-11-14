@@ -182,13 +182,14 @@ class SettingsFragment : PreferenceFragmentCompat(),
         val ctx = requireContext()
         lifecycleScope.launch {
             try {
-                val keepDays = SettingsRepository(ctx).cacheKeepDays
+                val settings = SettingsRepository(ctx)
+                val keepDays = settings.cacheKeepDays
                 if (keepDays == null) {
                     Toast.makeText(ctx, "Cache cleanup is disabled (Keep Read Items = Never)", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 val cutoffTime = System.currentTimeMillis() - (keepDays * 24 * 60 * 60 * 1000L)
-                repository.deleteOldReadArticles(cutoffTime)
+                repository.deleteOldReadArticles(cutoffTime, settings.keepFavorites)
                 Toast.makeText(ctx, "Cache cleaned", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 android.util.Log.e("SettingsFragment", "Error cleaning cache", e)

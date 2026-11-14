@@ -4,6 +4,7 @@ import com.newsreader.data.model.Article
 import com.newsreader.data.model.Feed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -97,5 +98,59 @@ class RssParserTest {
         val (_, articles) = parse(xml)
 
         assertEquals("urn:uuid:0a3c", articles.single().guid)
+    }
+
+    /**
+     * Channel versus item ownership must be decided by XML nesting, not by whether the accumulated
+     * channel value is still empty. A feed with no channel <description> previously had its first
+     * item's description absorbed into the Feed, leaving that article stored with an empty
+     * description and, because content mirrors it, an empty body.
+     */
+    @Test
+    fun itemDescriptionIsNotStolenByAChannelThatHasNoDescription() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0"><channel><title>Feed</title>
+            <item>
+                <title>First</title>
+                <link>https://example.com/1</link>
+                <description>&lt;p&gt;HTML body of the first item&lt;/p&gt;</description>
+                <guid>g1</guid>
+            </item>
+            <item>
+                <title>Second</title>
+                <link>https://example.com/2</link>
+                <description>second body</description>
+                <guid>g2</guid>
+            </item>
+            </channel></rss>"""
+
+        val (feed, articles) = parse(xml)
+
+        assertEquals("Feed", feed!!.name)
+        assertEquals("", feed.description)
+        assertEquals(2, articles.size)
+        assertEquals("<p>HTML body of the first item</p>", articles[0].description)
+        assertEquals("second body", articles[1].description)
+        // content is derived from description, so the first item must not lose its body text either.
+        assertEquals("<p>HTML body of the first item</p>", articles[0].content)
+    }
+
+    @Test
+    fun channelTitleIsNotTakenFromTheFirstItemWhenTheFeedHasNoTitle() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0"><channel>
+            <item>
+                <title>Only item</title>
+                <link>https://example.com/1</link>
+                <description>body</description>
+                <guid>g1</guid>
+            </item>
+            </channel></rss>"""
+
+        val (feed, articles) = parse(xml)
+
+        assertEquals("Only item", articles.single().title)
+        // No channel title means no feed record; the item's title must not be promoted to one.
+        assertNull(feed)
     }
 }

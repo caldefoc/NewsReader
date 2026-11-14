@@ -73,6 +73,7 @@ class NewsRepository(
     suspend fun updateReadStatus(id: Long, isRead: Boolean) = articleDao.updateReadStatus(id, isRead)
     suspend fun updateFavoriteStatus(id: Long, isFavorite: Boolean) = articleDao.updateFavoriteStatus(id, isFavorite)
     suspend fun updateContent(id: Long, content: String) = articleDao.updateContent(id, content)
-    suspend fun deleteOldReadArticles(cutoffTime: Long) = articleDao.deleteOldReadArticles(cutoffTime)
+    suspend fun deleteOldReadArticles(cutoffTime: Long, keepFavorites: Boolean) =
+        articleDao.deleteOldReadArticles(cutoffTime, keepFavorites)
     suspend fun getUnreadCount(): Int = articleDao.getUnreadCount()
 }

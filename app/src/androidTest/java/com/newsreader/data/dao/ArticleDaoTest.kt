@@ -207,7 +207,7 @@ class ArticleDaoTest {
         // Read article newer than cutoff
         articleDao.insertArticle(Article(feedId = feedId, title = "New Read", link = "", isRead = true, pubDate = 5000L, guid = "g3"))
 
-        articleDao.deleteOldReadArticles(1000L)
+        articleDao.deleteOldReadArticles(1000L, keepFavorites = true)
 
         val remaining = articleDao.getAllArticles().first()
         assertEquals(2, remaining.size)
@@ -302,16 +302,42 @@ class ArticleDaoTest {
     @Test
     fun deleteOldReadArticlesKeepsFavorited() = runBlocking {
         val feedId = insertTestFeed()
-        // Read + favorited article older than cutoff (should NOT be deleted due to isFavorite=0 check)
+        // Read + favorited article older than cutoff: kept while the "Keep Favorites" setting is on.
         articleDao.insertArticle(Article(
             feedId = feedId, title = "FavRead", link = "",
             isRead = true, isFavorite = true, pubDate = 100L, guid = "g1"
         ))
 
-        articleDao.deleteOldReadArticles(1000L)
+        articleDao.deleteOldReadArticles(1000L, keepFavorites = true)
 
         val remaining = articleDao.getAllArticles().first()
         assertEquals(1, remaining.size)
+    }
+
+    @Test
+    fun deleteOldReadArticlesWithoutKeepFavoritesAlsoDeletesFavorited() = runBlocking {
+        val feedId = insertTestFeed()
+        // With "Keep Favorites" off the user has asked for a full clear, so a favorited read article
+        // past the cutoff must go. Undated and unread rows are still protected.
+        articleDao.insertArticle(Article(
+            feedId = feedId, title = "FavRead", link = "",
+            isRead = true, isFavorite = true, pubDate = 100L, guid = "g1"
+        ))
+        articleDao.insertArticle(Article(
+            feedId = feedId, title = "FavUnread", link = "",
+            isRead = false, isFavorite = true, pubDate = 100L, guid = "g2"
+        ))
+        articleDao.insertArticle(Article(
+            feedId = feedId, title = "FavUndated", link = "",
+            isRead = true, isFavorite = true, pubDate = 0L, guid = "g3"
+        ))
+
+        articleDao.deleteOldReadArticles(1000L, keepFavorites = false)
+
+        val remaining = articleDao.getAllArticles().first()
+        assertEquals(2, remaining.size)
+        assertTrue(remaining.any { it.title == "FavUnread" })
+        assertTrue(remaining.any { it.title == "FavUndated" })
     }
 
     @Test
@@ -328,7 +354,7 @@ class ArticleDaoTest {
             isRead = true, isFavorite = false, pubDate = 100L, guid = "g2"
         ))
 
-        articleDao.deleteOldReadArticles(1000L)
+        articleDao.deleteOldReadArticles(1000L, keepFavorites = true)
 
         val remaining = articleDao.getAllArticles().first()
         assertEquals(1, remaining.size)

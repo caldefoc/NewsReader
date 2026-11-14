@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,10 +65,64 @@ class ArticleCacheCleanupTest {
             )
         )
 
-        articleDao.deleteOldReadArticles(1000L)
+        articleDao.deleteOldReadArticles(1000L, keepFavorites = true)
 
         assertEquals(
             listOf("Recent read", "Undated read", "Undated unread"),
+            articleDao.getAllArticles().first().map { it.title }.sorted()
+        )
+    }
+
+    /**
+     * The "Keep Favorites" switch has to change the query. Before it was wired the setting was stored
+     * and never read, so clearing the cache could never remove a favorited read article.
+     */
+    @Test
+    fun keepFavoritesOffLetsCacheCleanupRemoveExpiredFavoritedReadArticles() = runBlocking {
+        val feedId = database.feedDao().insertFeed(Feed(name = "Feed", url = "https://example.com/rss"))
+        articleDao.insertArticles(
+            listOf(
+                Article(
+                    feedId = feedId, title = "Expired favorited read", link = "",
+                    isRead = true, isFavorite = true, pubDate = 100L, guid = "fav-expired"
+                ),
+                Article(
+                    feedId = feedId, title = "Expired plain read", link = "",
+                    isRead = true, isFavorite = false, pubDate = 100L, guid = "plain-expired"
+                )
+            )
+        )
+
+        articleDao.deleteOldReadArticles(1000L, keepFavorites = true)
+        assertEquals(
+            listOf("Expired favorited read"),
+            articleDao.getAllArticles().first().map { it.title }
+        )
+
+        articleDao.deleteOldReadArticles(1000L, keepFavorites = false)
+        assertTrue(articleDao.getAllArticles().first().isEmpty())
+    }
+
+    @Test
+    fun keepFavoritesOffStillProtectsUnreadAndUndatedFavorites() = runBlocking {
+        val feedId = database.feedDao().insertFeed(Feed(name = "Feed", url = "https://example.com/rss"))
+        articleDao.insertArticles(
+            listOf(
+                Article(
+                    feedId = feedId, title = "Unread favorite", link = "",
+                    isRead = false, isFavorite = true, pubDate = 100L, guid = "fav-unread"
+                ),
+                Article(
+                    feedId = feedId, title = "Undated favorite", link = "",
+                    isRead = true, isFavorite = true, pubDate = 0L, guid = "fav-undated"
+                )
+            )
+        )
+
+        articleDao.deleteOldReadArticles(1000L, keepFavorites = false)
+
+        assertEquals(
+            listOf("Undated favorite", "Unread favorite"),
             articleDao.getAllArticles().first().map { it.title }.sorted()
         )
     }

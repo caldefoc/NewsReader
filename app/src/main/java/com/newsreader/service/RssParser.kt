@@ -50,17 +50,24 @@ class RssParser {
                 XmlPullParser.START_TAG -> {
                     when (parser.name.lowercase()) {
                         "title" -> {
-                            if (feedTitle.isEmpty()) {
-                                feedTitle = parser.nextText().trim()
-                            } else {
-                                currentItem?.set("title", parser.nextText().trim())
+                            // Ownership is decided by nesting, never by whether the channel value is
+                            // still empty: a feed without a channel <title> would otherwise swallow the
+                            // first item's title.
+                            val text = parser.nextText().trim()
+                            val item = currentItem
+                            if (item != null) {
+                                item["title"] = text
+                            } else if (feedTitle.isEmpty()) {
+                                feedTitle = text
                             }
                         }
                         "description" -> {
-                            if (feedDescription.isEmpty()) {
-                                feedDescription = parser.nextText().trim()
-                            } else {
-                                currentItem?.set("description", parser.nextText().trim())
+                            val text = parser.nextText().trim()
+                            val item = currentItem
+                            if (item != null) {
+                                item["description"] = text
+                            } else if (feedDescription.isEmpty()) {
+                                feedDescription = text
                             }
                         }
                         "link" -> {

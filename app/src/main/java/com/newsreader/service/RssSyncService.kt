@@ -30,6 +30,10 @@ object RssSyncService {
             return@withContext
         }
         
+        // One unreachable feed must not strand the feeds queued behind it, but the network failure
+        // still has to leave this function: RssSyncWorker maps IOException onto Result.retry(). So the
+        // first IOException is parked and rethrown once every feed has had its turn.
+        var pendingNetworkError: IOException? = null
         feeds.forEach { feed ->
             if (feed.wifiOnly && !isWifiConnected(context)) {
                 return@forEach
@@ -41,11 +45,12 @@ object RssSyncService {
                 throw cancelled
             } catch (error: IOException) {
                 Log.e("RssSyncService", "Network error syncing feed: ${feed.name}", error)
-                throw error
+                pendingNetworkError = pendingNetworkError ?: error
             } catch (error: Exception) {
                 Log.e("RssSyncService", "Error syncing feed: ${feed.name}", error)
             }
         }
+        pendingNetworkError?.let { throw it }
     }
     
     suspend fun syncFeed(feed: Feed, repository: NewsRepository, context: Context) = withContext(Dispatchers.IO) {

@@ -161,7 +161,7 @@ class ArticleSyncUpsertTest {
         override suspend fun updateReadStatus(id: Long, isRead: Boolean) = unsupported()
         override suspend fun updateFavoriteStatus(id: Long, isFavorite: Boolean) = unsupported()
         override suspend fun updateContent(id: Long, content: String) = unsupported()
-        override suspend fun deleteOldReadArticles(cutoffTime: Long) = unsupported()
+        override suspend fun deleteOldReadArticles(cutoffTime: Long, keepFavorites: Boolean) = unsupported()
         override suspend fun getUnreadCount(): Int = unsupported()
 
         private fun unsupported(): Nothing =

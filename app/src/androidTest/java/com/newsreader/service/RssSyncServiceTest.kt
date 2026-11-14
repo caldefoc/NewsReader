@@ -195,7 +195,9 @@ class RssSyncServiceTest {
     }
 
     @Test
-    fun syncFeedHandlesParserException() = runBlocking {
+    // The runBlocking body would otherwise infer a non-Unit return type from syncFeed's last
+    // expression, and JUnit refuses to run a class containing a non-void @Test method at all.
+    fun syncFeedHandlesParserException(): Unit = runBlocking {
         val feed = Feed(id = 1, name = "Fail", url = "http://fail.com")
 
         val mockParser = mockk<RssParser>()

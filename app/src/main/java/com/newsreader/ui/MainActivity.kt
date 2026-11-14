@@ -26,8 +26,10 @@ import com.newsreader.ui.adapter.ArticleAdapter
 import com.newsreader.ui.main.ArticleListUiState
 import com.newsreader.ui.main.ArticleListViewModel
 import com.newsreader.ui.main.ArticleQuery
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
     private lateinit var articleAdapter: ArticleAdapter
@@ -220,8 +222,19 @@ class MainActivity : AppCompatActivity() {
 
         swipeRefreshLayout.setOnRefreshListener {
             lifecycleScope.launch {
-                RssSyncService.syncAllFeeds(this@MainActivity, repository)
-                swipeRefreshLayout.isRefreshing = false
+                // syncAllFeeds rethrows network failures so WorkManager can retry them. On this call
+                // path an escaping exception would reach the main thread and kill the process, and the
+                // spinner would never stop.
+                try {
+                    RssSyncService.syncAllFeeds(this@MainActivity, repository)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: IOException) {
+                    android.util.Log.e("MainActivity", "Refresh failed", error)
+                    android.widget.Toast.makeText(this@MainActivity, "Refresh failed: check your connection", android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    swipeRefreshLayout.isRefreshing = false
+                }
             }
         }
     }
@@ -439,7 +452,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshFeeds() {
         lifecycleScope.launch {
-            RssSyncService.syncAllFeeds(this@MainActivity, repository)
+            try {
+                RssSyncService.syncAllFeeds(this@MainActivity, repository)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: IOException) {
+                android.util.Log.e("MainActivity", "Refresh failed", error)
+                android.widget.Toast.makeText(this@MainActivity, "Refresh failed: check your connection", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
     }
     

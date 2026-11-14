@@ -111,8 +111,11 @@ interface ArticleDao {
     
     // pubDate > 0 excludes the undated sentinel: 0L means "no publication date known", not 1970, so
     // cache cleanup must never treat it as older than the cutoff.
-    @Query("DELETE FROM articles WHERE isRead = 1 AND isFavorite = 0 AND pubDate > 0 AND pubDate < :cutoffTime")
-    suspend fun deleteOldReadArticles(cutoffTime: Long)
+    // keepFavorites carries the "Keep Favorites" setting; a row is only eligible when it is not
+    // favorited or the user turned the setting off and asked for a full clear. Room binds Boolean to
+    // 1/0, so the guard reads `:keepFavorites = 0`.
+    @Query("DELETE FROM articles WHERE isRead = 1 AND (isFavorite = 0 OR :keepFavorites = 0) AND pubDate > 0 AND pubDate < :cutoffTime")
+    suspend fun deleteOldReadArticles(cutoffTime: Long, keepFavorites: Boolean)
     
     @Query("SELECT COUNT(*) FROM articles WHERE isRead = 0")
     suspend fun getUnreadCount(): Int
