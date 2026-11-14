@@ -60,20 +60,26 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />
 
+    <!-- Intentionally hidden until their implementations land (plan Stage 2: hide rather than
+         present nonfunctional controls). downloadAllPictures has no consumer that fetches
+         images, and retrieveFullText currently injects raw whole-page HTML into the content
+         column. ReleaseReadinessLayoutTest.unsupportedPerFeedControlsAreHidden pins this state;
+         enable these controls together with their Stage 7 / Stage 8 implementations.
+    -->
     <CheckBox
         android:id="@+id/checkRetrieveFullText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:visibility="gone"
         android:text="Retrieve full article text"
+        android:visibility="gone"
         android:layout_marginTop="12dp" />
 
     <CheckBox
         android:id="@+id/checkDownloadAllPictures"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:visibility="gone"
-        android:text="Download all pictures" />
+        android:text="Download all pictures"
+        android:visibility="gone" />
 
     <CheckBox
         android:id="@+id/checkWifiOnly"

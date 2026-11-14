@@ -30,6 +30,8 @@ class EditFeedDialog : DialogFragment() {
     private val mutations: DialogMutationViewModel by activityViewModels()
     private var feed: Feed? = null
     private var categories: List<Category> = emptyList()
+    private var hasRestoredCategory = false
+    private var savedCategoryCategoryId: Long? = null
     private var controlsReady = false
     private var pendingOperation: String? = null
     private var pendingOperationId: UUID? = null
@@ -56,6 +58,10 @@ class EditFeedDialog : DialogFragment() {
         pendingOperation = savedInstanceState?.getString(STATE_PENDING_OPERATION)
         pendingOperationId = savedInstanceState?.getString(STATE_PENDING_OPERATION_ID)
             ?.let(UUID::fromString)
+        hasRestoredCategory = savedInstanceState?.containsKey(STATE_CATEGORY_ID) == true
+        savedCategoryCategoryId = savedInstanceState?.takeIf { hasRestoredCategory }
+            ?.getLong(STATE_CATEGORY_ID, NO_CATEGORY)
+            ?.takeIf { it != NO_CATEGORY }
 
         loadCurrentFeed(populateControls = savedInstanceState == null)
 
@@ -96,6 +102,11 @@ class EditFeedDialog : DialogFragment() {
         super.onSaveInstanceState(outState)
         pendingOperation?.let { outState.putString(STATE_PENDING_OPERATION, it) }
         pendingOperationId?.let { outState.putString(STATE_PENDING_OPERATION_ID, it.toString()) }
+        if (::categorySpinner.isInitialized) {
+            val position = categorySpinner.selectedItemPosition
+            val categoryId = if (position > 0) categories.getOrNull(position - 1)?.id else null
+            outState.putLong(STATE_CATEGORY_ID, categoryId ?: NO_CATEGORY)
+        }
     }
 
     override fun onCancel(dialog: DialogInterface) {
@@ -117,7 +128,6 @@ class EditFeedDialog : DialogFragment() {
                 missingEntity = false
                 feed = currentFeed
                 categories = repository.getAllCategoriesSync()
-                val restoredCategoryPosition = categorySpinner.selectedItemPosition
 
                 if (populateControls) {
                     nameEdit.setText(currentFeed.name)
@@ -143,8 +153,14 @@ class EditFeedDialog : DialogFragment() {
                     if (categoryIndex >= 0) {
                         categorySpinner.setSelection(categoryIndex + 1)
                     }
-                } else if (restoredCategoryPosition >= 0) {
-                    categorySpinner.setSelection(restoredCategoryPosition.coerceAtMost(categoryNames.lastIndex))
+                } else if (hasRestoredCategory) {
+                    // The selection must be re-applied after the adapter exists: sampling
+                    // selectedItemPosition beforehand always yields -1 and silently drops the
+                    // user's unsaved pick back to "Uncategorised".
+                    val restoredIndex = savedCategoryCategoryId
+                        ?.let { id -> categories.indexOfFirst { it.id == id } }
+                        ?: -1
+                    categorySpinner.setSelection(if (restoredIndex >= 0) restoredIndex + 1 else 0)
                 }
                 controlsReady = true
                 (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)
@@ -295,6 +311,8 @@ class EditFeedDialog : DialogFragment() {
         private const val ARG_FEED_ID = "arg_feed_id"
         private const val STATE_PENDING_OPERATION = "pending_operation"
         private const val STATE_PENDING_OPERATION_ID = "pending_operation_id"
+        private const val STATE_CATEGORY_ID = "selected_category_id"
+        private const val NO_CATEGORY = -1L
 
         fun newInstance(feedId: Long) = EditFeedDialog().apply {
             arguments = bundleOf(ARG_FEED_ID to feedId)

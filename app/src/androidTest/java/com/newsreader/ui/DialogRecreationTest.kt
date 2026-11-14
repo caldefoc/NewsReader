@@ -10,9 +10,9 @@ import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.action.ViewActions.typeText
 import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.RootMatchers
 import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
-import androidx.test.espresso.matcher.ViewMatchers.isNotChecked
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withSpinnerText
 import androidx.test.espresso.matcher.ViewMatchers.withText
@@ -35,6 +35,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.hamcrest.Matchers.anything
 import org.hamcrest.Matchers.containsString
+import org.hamcrest.Matchers.not
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -85,6 +86,9 @@ class DialogRecreationTest {
             scenario.onActivity { activity ->
                 EditFeedDialog.newInstance(feedId)
                     .show(activity.supportFragmentManager, "edit_feed")
+                // show() commits asynchronously; without this the first Espresso action can land
+                // before the dialog window exists and resolve the unfocused activity window instead.
+                activity.supportFragmentManager.executePendingTransactions()
             }
             onView(withId(R.id.feedName)).check(matches(withText("Original feed")))
             onView(withId(R.id.categorySpinner))
@@ -94,9 +98,12 @@ class DialogRecreationTest {
             onView(withId(R.id.feedDisplayName)).perform(replaceText("Unsaved display"), closeSoftKeyboard())
             onView(withId(R.id.feedUrl)).perform(replaceText("https://example.com/unsaved.xml"), closeSoftKeyboard())
             onView(withId(R.id.categorySpinner)).perform(click())
-            onData(anything()).atPosition(1).perform(click())
-            onView(withId(R.id.checkRetrieveFullText)).perform(click())
-            onView(withId(R.id.checkDownloadAllPictures)).perform(click())
+            // The spinner list lives in its own popup window; without naming that root Espresso
+            // resolves the activity window, which never takes focus while the popup is up.
+            onData(anything()).inRoot(RootMatchers.isPlatformPopup()).atPosition(1).perform(click())
+            // checkRetrieveFullText and checkDownloadAllPictures are deliberately hidden until
+            // their Stage 7/8 implementations land; ReleaseReadinessLayoutTest pins that state.
+            // Only the per-feed control that actually works is driven here.
             onView(withId(R.id.checkWifiOnly)).perform(click())
 
             scenario.recreate()
@@ -106,9 +113,9 @@ class DialogRecreationTest {
             onView(withId(R.id.feedUrl)).check(matches(withText("https://example.com/unsaved.xml")))
             onView(withId(R.id.categorySpinner))
                 .check(matches(withSpinnerText(containsString("First category"))))
-            onView(withId(R.id.checkRetrieveFullText)).check(matches(isChecked()))
-            onView(withId(R.id.checkDownloadAllPictures)).check(matches(isNotChecked()))
             onView(withId(R.id.checkWifiOnly)).check(matches(isChecked()))
+            onView(withId(R.id.checkRetrieveFullText)).check(matches(not(isDisplayed())))
+            onView(withId(R.id.checkDownloadAllPictures)).check(matches(not(isDisplayed())))
         }
     }
 
@@ -117,8 +124,10 @@ class DialogRecreationTest {
         ActivityScenario.launch(ManageCategoriesActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 AddCategoryDialog().show(activity.supportFragmentManager, "add_category")
+                activity.supportFragmentManager.executePendingTransactions()
             }
-            onView(withId(R.id.categoryName)).perform(typeText("Before recreation"))
+            onView(withId(R.id.categoryName)).inRoot(RootMatchers.isDialog())
+                .perform(typeText("Before recreation"))
 
             scenario.recreate()
 
@@ -145,6 +154,7 @@ class DialogRecreationTest {
             scenario.onActivity { activity ->
                 EditCategoryDialog.newInstance(categoryId)
                     .show(activity.supportFragmentManager, "edit_category")
+                activity.supportFragmentManager.executePendingTransactions()
             }
             onView(withId(R.id.categoryName)).check(matches(withText("Original category")))
             onView(withId(R.id.categoryName)).perform(replaceText("Unsaved category"), closeSoftKeyboard())
@@ -162,6 +172,7 @@ class DialogRecreationTest {
         ActivityScenario.launch(ManageFeedsActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 AddFeedDialog().show(activity.supportFragmentManager, "add_feed")
+                activity.supportFragmentManager.executePendingTransactions()
             }
             onView(withId(R.id.feedName)).perform(typeText("Restored feed"), closeSoftKeyboard())
             onView(withId(R.id.feedUrl)).perform(typeText(malformedUrl), closeSoftKeyboard())
