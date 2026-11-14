@@ -51,6 +51,10 @@ class RssSyncServiceTest {
         // Default: wifi_only is false
         every { context.getSharedPreferences("settings", Context.MODE_PRIVATE) } returns sharedPreferences
         every { sharedPreferences.getBoolean("wifi_only", false) } returns false
+        // Default: notifications are off, so NotificationService.showNotification returns at its very
+        // first check. Without this stub the unstubbed preference call throws inside syncFeed, the
+        // catch-all swallows it and the run aborts before completing on a device.
+        every { sharedPreferences.getBoolean("notifications_enabled", true) } returns false
     }
 
     private fun setupNoNetwork() {

@@ -109,7 +109,9 @@ class RssParser {
         val pubDateStr = item["pubDate"] ?: ""
         val pubDate = FeedDateParser.parseToEpochMillis(pubDateStr) ?: 0L
         val author = item["author"] ?: ""
-        val guid = item["guid"] ?: link.ifEmpty { "${title}_$pubDate" }
+        // A blank <guid></guid> counts as absent: sync updates rows by (guid, feedId), so an empty
+        // guid would collapse every blank-guid item of a feed onto a single row.
+        val guid = item["guid"]?.takeIf { it.isNotBlank() } ?: link.ifEmpty { "${title}_$pubDate" }
         
         return Article(
             feedId = feedId,

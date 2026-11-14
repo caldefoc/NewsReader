@@ -4,6 +4,9 @@ import androidx.room.*
 import com.newsreader.data.model.Article
 import kotlinx.coroutines.flow.Flow
 
+/** Room reports an ignored insert as -1, which is exactly what sync callers read as "not new". */
+private const val NOT_NEW = -1L
+
 @Dao
 interface ArticleDao {
     @Query("SELECT * FROM articles ORDER BY pubDate DESC, id DESC")
@@ -59,11 +62,23 @@ interface ArticleDao {
     /**
      * Atomically stores a freshly fetched article: new guids are inserted, known guids are refetched
      * through the metadata-only update so previously wrong dates or content can be repaired without
-     * touching the reading state. Returns the new row id, or -1 when the article already existed.
+     * touching the reading state.
+     *
+     * Returns the row id when this call genuinely inserted the article (anything greater than zero may
+     * be counted as new by the caller) and a non-positive value when the row already existed: either
+     * the lookup found it, or a concurrent sync inserted the same guid first and this ignored insert
+     * lost that race. A lost race is still "already present", never "nothing to do" - the fetched
+     * metadata is repaired either way.
      */
     @Transaction
     suspend fun upsertArticleFromFetch(article: Article): Long {
-        if (getArticleByGuid(article.guid, article.feedId) != null) {
+        val alreadyStored = getArticleByGuid(article.guid, article.feedId) != null
+        // Skipping the insert when the row is known keeps the existing id and reading state intact;
+        // -1L is the same "already present" answer Room gives for an ignored duplicate.
+        val inserted = if (alreadyStored) NOT_NEW else insertIfNew(article)
+        if (inserted <= 0L) {
+            // Either the guid was already stored, or a concurrent sync inserted it first and the
+            // IGNORE above lost the race: in both cases the fetched fields still need repairing.
             updateFetchedMetadata(
                 guid = article.guid,
                 feedId = article.feedId,
@@ -75,9 +90,8 @@ interface ArticleDao {
                 author = article.author,
                 imageUrl = article.imageUrl
             )
-            return -1L
         }
-        return insertIfNew(article)
+        return inserted
     }
 
     @Update

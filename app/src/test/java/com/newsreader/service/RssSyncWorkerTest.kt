@@ -3,15 +3,23 @@ package com.newsreader.service
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.workDataOf
 import com.newsreader.NewsReaderApplication
+import com.newsreader.data.model.Article
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import io.mockk.Runs
 import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.just
 import io.mockk.mockkConstructor
+import io.mockk.mockkObject
 import io.mockk.unmockkAll
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -125,6 +133,71 @@ class RssSyncWorkerTest {
         assertEquals(edited.wifiOnly, saved.wifiOnly)
         assertEquals("Fetched description", saved.description)
         assertTrue(saved.lastUpdateTime > 0L)
+    }
+
+    @Test
+    fun addFeedSyncOfKnownGuidRepairsMetadataWithoutWipingReadingState() = runBlocking {
+        val feedId = application.repository.insertFeed(
+            Feed(name = "Worker feed", url = "https://example.com/worker.xml")
+        )
+        // The user already owns this row: read, favorited, stored under a real id, with stale metadata.
+        val storedId = application.repository.insertArticle(
+            Article(
+                feedId = feedId,
+                title = "Stale title",
+                link = "https://example.com/stale",
+                description = "Stale description",
+                content = "Stale content",
+                guid = "worker-guid",
+                isRead = true,
+                isFavorite = true
+            )
+        )
+        coEvery { anyConstructed<RssParser>().parseFeed(any(), any()) } returns Pair(
+            Feed(
+                name = "Fetched name",
+                url = "https://example.com/worker.xml",
+                description = "Fetched description"
+            ),
+            listOf(
+                // The same guid, now with corrected metadata, plus one genuinely new article.
+                Article(
+                    feedId = feedId,
+                    title = "Fresh title",
+                    link = "https://example.com/fresh",
+                    description = "Fresh description",
+                    content = "Fresh content",
+                    pubDate = 7000L,
+                    guid = "worker-guid"
+                ),
+                Article(
+                    feedId = feedId,
+                    title = "Brand new",
+                    link = "https://example.com/new",
+                    guid = "brand-new-guid"
+                )
+            )
+        )
+        mockkObject(NotificationService)
+        every { NotificationService.showNotification(any(), any(), any(), any()) } just Runs
+
+        val result = worker(
+            androidx.work.workDataOf(RssSyncWorker.EXTRA_FEED_ID to feedId),
+            java.util.UUID.randomUUID().toString()
+        ).doWork()
+
+        assertTrue(result is ListenableWorker.Result.Success)
+        val rows = application.repository.getArticlesByFeed(feedId).first()
+        assertEquals("a known guid must be repaired in place, never duplicated", 2, rows.size)
+        val repaired = application.repository.getArticleByGuid("worker-guid", feedId)!!
+        assertEquals(storedId, repaired.id)
+        assertTrue("the add-feed path must not reset isRead", repaired.isRead)
+        assertTrue("the add-feed path must not reset isFavorite", repaired.isFavorite)
+        assertEquals("Fresh title", repaired.title)
+        assertEquals(7000L, repaired.pubDate)
+        // Only the genuinely new article may be counted, so the badge says one and not two.
+        verify(exactly = 1) { NotificationService.showNotification(any(), any(), any(), 1) }
+        verify(exactly = 0) { NotificationService.showNotification(any(), any(), any(), 2) }
     }
 
     @Test

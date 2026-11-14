@@ -7,6 +7,7 @@ import com.newsreader.data.database.NewsReaderDatabase
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Feed
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -84,7 +85,7 @@ class ArticleSyncUpsertTest {
         val feedId = insertTestFeed()
         val storedId = storeOwnedArticle(feedId)
 
-        articleDao.upsertArticleFromFetch(fetchedArticle(feedId))
+        val result = articleDao.upsertArticleFromFetch(fetchedArticle(feedId))
 
         val rows = articleDao.getAllArticles().first()
         assertEquals(1, rows.size)
@@ -93,6 +94,78 @@ class ArticleSyncUpsertTest {
         assertEquals(storedId, row.id)
         assertTrue("routine sync must not clear isRead", row.isRead)
         assertTrue("routine sync must not clear isFavorite", row.isFavorite)
+        // An already present row is reported as not new, whatever the caller does with the count.
+        assertTrue("an existing guid must never be reported as a new row id", result <= 0L)
+    }
+
+    /**
+     * The race the upsert has to survive: the read phase saw no row, so the insert went ahead, and the
+     * unique index rejected it because a concurrent sync stored the same guid first. The fetched
+     * metadata still has to be repaired, and the loser still has to report "not new".
+     */
+    @Test
+    fun syncUpsertRepairsMetadataWhenAConcurrentInsertWinsTheRace() = runBlocking {
+        val feedId = insertTestFeed()
+        val storedId = storeOwnedArticle(feedId)
+        val dao = ConcurrentInsertWinnerDao(articleDao)
+
+        val result = dao.upsertArticleFromFetch(fetchedArticle(feedId))
+
+        assertTrue("a lost insert must not be counted as a new article", result <= 0L)
+        assertEquals(
+            listOf("dup-guid", feedId, "Fresh title", "https://example.com/fresh", "Fresh description",
+                "Fresh content", 5000L, "Fresh author", "https://example.com/fresh.png"),
+            dao.repairedMetadata
+        )
+        val row = articleDao.getArticleByGuid("dup-guid", feedId)!!
+        assertEquals(1, articleDao.getAllArticles().first().size)
+        assertEquals(storedId, row.id)
+        assertEquals("Fresh title", row.title)
+        assertEquals("Fresh content", row.content)
+        assertEquals(5000L, row.pubDate)
+        assertTrue("losing the insert race must not reset isRead", row.isRead)
+        assertTrue("losing the insert race must not reset isFavorite", row.isFavorite)
+    }
+
+    /**
+     * Stands in for the second syncer in the race: the row exists in the database, but this reader does
+     * not see it, so `insertIfNew` hits the unique index and is ignored exactly like a losing IGNORE.
+     */
+    private class ConcurrentInsertWinnerDao(private val delegate: ArticleDao) : ArticleDao {
+        var repairedMetadata: List<Any?>? = null
+
+        override suspend fun getArticleByGuid(guid: String, feedId: Long): Article? = null
+
+        override suspend fun insertIfNew(article: Article): Long = delegate.insertIfNew(article)
+
+        override suspend fun updateFetchedMetadata(
+            guid: String, feedId: Long, title: String, link: String, description: String,
+            content: String, pubDate: Long, author: String, imageUrl: String
+        ) {
+            repairedMetadata = listOf(guid, feedId, title, link, description, content, pubDate, author, imageUrl)
+            delegate.updateFetchedMetadata(guid, feedId, title, link, description, content, pubDate, author, imageUrl)
+        }
+
+        override fun getAllArticles(): Flow<List<Article>> = unsupported()
+        override fun getArticlesByFeed(feedId: Long): Flow<List<Article>> = unsupported()
+        override fun getArticlesByCategory(categoryId: Long): Flow<List<Article>> = unsupported()
+        override fun getArticlesWithoutCategory(): Flow<List<Article>> = unsupported()
+        override fun getFavoriteArticles(): Flow<List<Article>> = unsupported()
+        override fun getUnreadArticles(): Flow<List<Article>> = unsupported()
+        override suspend fun getArticleById(id: Long): Article? = unsupported()
+        override fun getAllArticlesOldestFirst(): Flow<List<Article>> = unsupported()
+        override suspend fun insertArticle(article: Article): Long = unsupported()
+        override suspend fun insertArticles(articles: List<Article>) = unsupported()
+        override suspend fun updateArticle(article: Article) = unsupported()
+        override suspend fun deleteArticle(article: Article) = unsupported()
+        override suspend fun updateReadStatus(id: Long, isRead: Boolean) = unsupported()
+        override suspend fun updateFavoriteStatus(id: Long, isFavorite: Boolean) = unsupported()
+        override suspend fun updateContent(id: Long, content: String) = unsupported()
+        override suspend fun deleteOldReadArticles(cutoffTime: Long) = unsupported()
+        override suspend fun getUnreadCount(): Int = unsupported()
+
+        private fun unsupported(): Nothing =
+            throw UnsupportedOperationException("only the fetch upsert path is under test")
     }
 
     @Test
@@ -100,8 +173,9 @@ class ArticleSyncUpsertTest {
         val feedId = insertTestFeed()
         storeOwnedArticle(feedId)
 
-        articleDao.upsertArticleFromFetch(fetchedArticle(feedId))
+        val result = articleDao.upsertArticleFromFetch(fetchedArticle(feedId))
 
+        assertTrue("a repaired row is not a new article", result <= 0L)
         val row = articleDao.getArticleByGuid("dup-guid", feedId)!!
         assertEquals("Fresh title", row.title)
         assertEquals("https://example.com/fresh", row.link)

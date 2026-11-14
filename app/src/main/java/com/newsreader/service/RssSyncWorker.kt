@@ -68,12 +68,14 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         )
         var newArticleCount = 0
         articles.forEach { article ->
-            if (repository.getArticleByGuid(article.guid, feed.id) == null) {
-                repository.insertArticle(article)
+            // The same state-preserving path the routine sync uses. A plain lookup + insert here would
+            // REPLACE a row that a concurrent refresh of this feed just wrote, resetting the id and
+            // the reading state the user owns.
+            if (repository.upsertArticleFromFetch(article) > 0L) {
                 newArticleCount++
             }
         }
-        repository.updateFeedLastUpdate(feed.id, System.currentTimeMillis())
+        // updateFeedSyncMetadata above already stamped lastUpdateTime, so no second write is needed.
         if (newArticleCount > 0) {
             NotificationService.showNotification(
                 applicationContext,
