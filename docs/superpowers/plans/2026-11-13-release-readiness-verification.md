@@ -17,26 +17,31 @@ assumed from commit messages. Each verdict names the evidence behind it.
 
 | Stage | Items | Verified complete | Still open | Exit gate |
 |---|---:|---:|---:|---|
-| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** — suite green on device (79/79, §10.6); Gradle's own reporter is broken, for a device-independent reason (§10.8) |
+| 0 — Build and test baseline | 11 | 11 | 0 | **PASS** — suite green on device (79/79, §10.6); the Gradle task one item named cannot run at all, so that item's deliverable was re-worded with the user's approval (§10.8) |
 | 1 — Crash and first-render stabilization | 22 | 20 | 2 | **PASS on code + manual device checks** (§8); `DialogRecreationTest` now executes and passes 4/4 (§10) |
 | 2 — Data, date, and OPML integrity | 20 | 20 | 0 | **PASS**, migration proven on device (§7) |
-| **Total** | **53** | **50** | **3** | |
+| **Total** | **53** | **51** | **2** | |
 
-The table above is the state **after** the device work in §7–§8; the first pass on the same day left
+The table above is the state **after** the device work in §7–§10; the first pass on the same day left
 5 items open because no device had been attached yet.
 
-The 3 remaining items are *unexecuted verification*, not unfinished code. Defects A, B and D have
+The 2 remaining items are *unexecuted verification*, not unfinished code. Defects A, B and D have
 since been **fixed and re-verified on the device** (§9.1, §9.3), and doing so surfaced a fourth and
 more serious one — a feed URL returning 404 killed the app process (defect E, §9.2), also fixed, plus
 a fifth lost-dialog selection (defect G, §10.4).
 
-The counts are deliberately unchanged, and the reason is worth stating exactly. `DialogRecreationTest`
-no longer has any blocker — it executes and passes (§10.6) — so the two Stage 1 items are open for
-mundane reasons rather than mysterious ones: one names the `connectedDebugAndroidTest` report as its
-deliverable, and AGP 8.1.4's reporter crashes before writing one (§9.5); the other is a manual
-per-dialog rotation and post-save check that has not been performed. The plan's literal
-`connectedDebugAndroidTest` gate cannot be closed on this hardware, so the suite runs, and is green,
-through `am instrument` instead.
+The one count that moved is Stage 0's, and it moved because of a decision rather than new evidence.
+Its last open item named `connectedDebugAndroidTest` as the deliverable, and AGP 8.1.4 cannot run that
+task at all — its UTP host dies before the instrumentation starts, on a device-independent protobuf
+classloader conflict (§10.8). At the user's direction the item was re-worded to name the harness that
+does work (`adb install` + `am instrument`, 79/79 — §10.6). The gate is therefore met on substance and
+**explicitly not** on the literal Gradle artifact; upgrading AGP remains the real fix.
+
+The 2 items still open are both Stage 1's. One is the same Gradle-report wording applied to
+`DialogRecreationTest` — that class now passes under the substituted harness (§10.6) but has no
+Gradle-generated report, and it was *not* re-worded, because only Stage 0 was authorised for that
+treatment. The other is the manual per-dialog rotation and edit-then-verify check, which has not been
+performed by hand.
 
 Nothing from Stages 0–2 has been merged to `main`. `main` still sits at `55ca6ae`
 (Room v3, `fallbackToDestructiveMigration()`, no ViewModel, no CI).
@@ -139,8 +144,11 @@ have **never been executed** (see §4).
 | Commit `test: archive database schema and add CI baseline` | `a2ca063` |
 | *(bonus, beyond plan)* CI fails on new lint findings | `098893d` + `lint-baseline.xml` |
 
-**Open:** the sub-step "Run … `connectedDebugAndroidTest`; expect compilation success, then
-fix only harness failures" — compilation is proven, execution is not (no device).
+**Closed 14 Nov.** The sub-step "Run … `connectedDebugAndroidTest`; expect compilation success, then
+fix only harness failures" could not be honoured as written — AGP 8.1.4's UTP host dies before the
+instrumentation starts (§10.8) — so the deliverable was re-worded to the `am instrument` harness at the
+user's direction, which ran 79/79 across all 7 classes (§10.6). Compilation and the instrumentation
+baseline are both proven; the Gradle-generated report is not.
 
 ### Stage 1 — Crash and first-render stabilization → **CONDITIONAL PASS**
 
@@ -717,13 +725,24 @@ adb shell "appops set com.newsreader 10021 allow"               # MUST follow ev
 adb shell am instrument -w com.newsreader.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+One refinement, found while re-confirming from a clean install. After a full **uninstall** — which
+`connectedDebugAndroidTest` performs itself — the first `appops set … 10021 allow` does not stick;
+`appops get` answers `No operations.` because MIUI has no permission record for the package yet.
+Starting the app once (`am start -n com.newsreader/.ui.MainActivity`), granting the op afterwards, then
+running yields `MIUIOP(10021): allow` and the suite proceeds. With that sequence the whole package was
+re-run from scratch and returned **OK (79 tests)** in 41.351s, reproducing the table above.
+
 ### 10.7 Device state left behind
 
-The three animation scales were restored to the recorded originals (`1.0`, `1.0`, `1.0`).
+The three animation scales were restored to the recorded originals (`1.0`, `1.0`, `1.0`) after each
+manual run, including the re-confirmation above. `com.newsreader` and `com.newsreader.test` are both
+**installed** again — the app had to be reinstalled after `connectedDebugAndroidTest` removed it.
 `MIUIOP(10021)` is **left on `allow`** — resetting it would make the next test run hang, and it is a
-test-only grant on a debug build. Note that `connectedDebugAndroidTest` **uninstalled `com.newsreader`**
+test-only grant on a debug build. Note that `connectedDebugAndroidTest` **uninstalls `com.newsreader`**
 as part of its cleanup (it also logged `failed to uninstall test APK` for both packages), so any run of
-that task leaves the handset without the app and it must be reinstalled afterwards.
+that task leaves the handset without the app and it must be reinstalled afterwards. Reinstalling, in
+turn, can fail with `INSTALL_FAILED_USER_RESTRICTED` until MIUI's *Install via USB* developer toggle is
+turned back on by hand; it reverted once during this work and was restored by the user.
 
 ### 10.8 Stage 0's real blocker: a protobuf classloader conflict inside AGP 8.1.4's UTP host
 
