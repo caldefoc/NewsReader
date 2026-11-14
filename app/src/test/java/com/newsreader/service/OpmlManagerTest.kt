@@ -673,6 +673,19 @@ class OpmlManagerTest {
     }
 
     @Test
+    fun summaryOfACategoryCappedImportDoesNotClaimFeedsWereDropped() {
+        val summary = OpmlManager.formatImportSummary(
+            OpmlImportResult(imported = 0, skipped = 0, failed = 0, truncated = true)
+        )
+
+        assertTrue("the cap must still be reported: $summary", summary.lowercase().contains("stopped after"))
+        assertFalse(
+            "no feed was dropped here, so the toast must not say feeds were: $summary",
+            summary.lowercase().contains("feeds")
+        )
+    }
+
+    @Test
     fun exportThenImportRoundTripsChildlessAndPopulatedCategories() = runBlocking {
         val repository = repositoryWith()
         val xml = writeToString(
@@ -781,7 +794,8 @@ class OpmlManagerTest {
             feeds = listOf(
                 OpmlFeed(name = "First", url = "https://first.example.com/feed", categoryPath = listOf("News")),
                 OpmlFeed(name = "Second", url = "https://second.example.com/feed", categoryPath = listOf("Music"))
-            )
+            ),
+            categories = listOf(OpmlCategory(name = "Empty", path = listOf("Empty")))
         )
 
         assertThrows(IOException::class.java) {

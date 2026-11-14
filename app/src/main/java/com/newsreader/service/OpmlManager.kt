@@ -105,9 +105,10 @@ object OpmlManager {
         // are created here, before the feeds run. Doing it first lets the feed branch reuse them by name,
         // which keeps exactly one row for a name that is declared standalone and also used as a feed's
         // parent. The schema has one flat category level, so a level that only ever groups other declared
-        // categories (`News` over `News/Tech`) is flattened away just like a feed's path is. The
-        // MAX_FEEDS bound that caps feeds caps categories created from one document too, and hitting it
-        // anywhere reports truncation.
+        // categories (`News` over `News/Tech`) is flattened away just like a feed's path is. Declared
+        // categories are bounded by MAX_FEEDS and hitting that bound reports truncation; a category the
+        // feed branch has to create on demand shares the reuse map but not that counter, so one document
+        // can still add roughly twice the bound across both paths.
         val groupedLevels = parsed.categories
             .mapNotNull { it.path.dropLast(1).takeIf { parent -> parent.isNotEmpty() } }
             .toSet()
@@ -304,12 +305,13 @@ object OpmlManager {
     }
 
     /**
-     * One line for Settings: counts first, then the cap note when feeds were dropped, then the first
-     * reason anything was rejected.
+     * One line for Settings: counts first, then the cap note when the document was cut, then the first
+     * reason anything was rejected. The note says "entries" because either feeds or categories can be
+     * the thing that hit the bound.
      */
     fun formatImportSummary(result: OpmlImportResult): String {
         val summary = "Imported ${result.imported}, skipped ${result.skipped}, failed ${result.failed}"
-        val withCap = if (result.truncated) "$summary. Stopped after $MAX_FEEDS feeds" else summary
+        val withCap = if (result.truncated) "$summary. Stopped after $MAX_FEEDS entries" else summary
         return result.failures.firstOrNull()?.let { "$withCap. $it" } ?: withCap
     }
 
