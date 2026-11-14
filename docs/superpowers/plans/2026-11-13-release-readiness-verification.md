@@ -17,7 +17,7 @@ assumed from commit messages. Each verdict names the evidence behind it.
 
 | Stage | Items | Verified complete | Still open | Exit gate |
 |---|---:|---:|---:|---|
-| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** — suite green on device (79/79, §10.6); Gradle's own reporter is broken (§9.5) |
+| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** — suite green on device (79/79, §10.6); Gradle's own reporter is broken, for a device-independent reason (§10.8) |
 | 1 — Crash and first-render stabilization | 22 | 20 | 2 | **PASS on code + manual device checks** (§8); `DialogRecreationTest` now executes and passes 4/4 (§10) |
 | 2 — Data, date, and OPML integrity | 20 | 20 | 0 | **PASS**, migration proven on device (§7) |
 | **Total** | **53** | **50** | **3** | |
@@ -554,6 +554,11 @@ otherwise quiet device (§10.2).
 
 ### 9.5 `connectedDebugAndroidTest` cannot be the reporter on this device
 
+> **Corrected the same evening — see §10.8.** The `NullPointerException` recorded below is a
+> downstream symptom, and the real cause has nothing to do with this handset, with MIUI, or with the
+> permissions discussed in §9.4. Read §10.8 as the verdict; the stack traces here are kept because
+> they are what was actually observed at 16:15.
+
 The task now gets past installation — progress in itself — but dies inside AGP 8.1.4's runner:
 
 ```
@@ -698,9 +703,10 @@ that has never run is a hypothesis, not evidence.
 | `lintDebug` | clean, `BUILD SUCCESSFUL` |
 | `assembleDebug` / `assembleDebugAndroidTest` | `BUILD SUCCESSFUL`, JDK 21 forced |
 
-`connectedDebugAndroidTest` remains broken by the AGP 8.1.4 UTP reporter NPE (§9.5), so Stage 0's
-task-named deliverable is still not met even though the suite itself is now fully green by another
-route.
+`connectedDebugAndroidTest` still produced no result. §9.5 attributed that to a reporter NPE on this
+hardware; re-running it under `--info` disproved that, and §10.8 records the actual cause. Stage 0's
+task-named deliverable is therefore still not met, even though the suite itself is fully green by
+another route.
 
 Reproduction recipe for the manual instrumentation path on this handset:
 
@@ -714,6 +720,55 @@ adb shell am instrument -w com.newsreader.test/androidx.test.runner.AndroidJUnit
 ### 10.7 Device state left behind
 
 The three animation scales were restored to the recorded originals (`1.0`, `1.0`, `1.0`).
-`MIUIOP(10021)` for `com.newsreader` is **left on `allow`** — resetting it would make the next test
-run hang, and it is a test-only grant on a debug build.
+`MIUIOP(10021)` is **left on `allow`** — resetting it would make the next test run hang, and it is a
+test-only grant on a debug build. Note that `connectedDebugAndroidTest` **uninstalled `com.newsreader`**
+as part of its cleanup (it also logged `failed to uninstall test APK` for both packages), so any run of
+that task leaves the handset without the app and it must be reinstalled afterwards.
+
+### 10.8 Stage 0's real blocker: a protobuf classloader conflict inside AGP 8.1.4's UTP host
+
+With the op granted and animations back at `1.0` — which is exactly the state §9.4/§9.5 blamed — the
+task was re-run twice (18:23 and 18:25). Both exited `1`, both wrote `Total tests 0`, and `index.html`
+was a 1,599-byte stub with no per-class pages. Running with `--info` and capturing the whole log
+surfaced what the last 30 console lines had hidden:
+
+```
+SEVERE: Fatal error while executing main with args: --proto_config=…runnerConfig….pb …
+java.lang.IllegalAccessError: class com.google.protobuf.GeneratedMessageV3 tried to access method
+'boolean com.google.protobuf.CodedInputStream.shouldDiscardUnknownFields()'
+  (GeneratedMessageV3 is in unnamed module of loader java.net.URLClassLoader @3c818ac4;
+   CodedInputStream is in unnamed module of loader 'app')
+[XmlResultReporter]: XML test result file generated at …TEST-M2101K7BNY - 13-_app-.xml. Total tests 0,
+```
+
+The UTP host process dies before the instrumentation is ever started, so there is no result for the
+reporter to read — which is what produced the `SingleDeviceExecutor.kt:101` NPE in §9.5. Evidence that
+this is the mechanism, not a device quirk:
+
+* **MIUI played no part.** The logcat buffer was cleared immediately before the 18:25 run; afterwards
+  it contained **zero** `MIUILOG- Permission Denied` lines.
+* **The classpath is genuinely split.** `launcher-0.0.8-alpha08.jar` is shaded with 1,090
+  `com/google/protobuf/*.class` entries — that is the `'app'` loader's `CodedInputStream` — while the
+  Gradle module cache also holds `protobuf-java` 3.19.3, 3.22.3 and 3.25.5 for the host plugins
+  (`android-test-plugin-host-*:31.1.4`) loaded by the child `URLClassLoader`. The child's
+  `GeneratedMessageV3` links against a `CodedInputStream` from a different protobuf version.
+* **It cannot be fixed from this project.** `gradlew :app:dependencies
+  --configuration debugAndroidTestRuntimeClasspath` contains no protobuf at all, so there is nothing
+  of ours to exclude or pin; the versions come from AGP's internal, detached UTP resolution, which
+  `configurations.all { resolutionStrategy }` does not reach.
+
+So §9.5's phrase *“on this device/hardware”* was wrong: the task is unusable with AGP 8.1.4 on any
+machine, and Stage 0 was never secretly blocked by the MIUI permissions investigated in §9.4.
+
+Two ways to actually close Stage 0's item, both toolchain decisions rather than product changes:
+
+1. **Upgrade AGP** to a release whose UTP artifacts are internally consistent (Gradle 8.9 supports
+   AGP through 8.7). This touches `build.gradle`, and CI pins JDK 17, so it needs review and a full
+   re-verification pass.
+2. **Accept `am instrument` as the harness** and re-word Stage 0's deliverable accordingly — the suite
+   is demonstrably green (79/79) and reproducible (§10.6), only the Gradle-generated report is missing.
+
+The meta-lesson is the same one as §10.5, arriving from the other direction: a conclusion drawn from
+the tail of a truncated log is not a diagnosis. `--info` with the output captured in full is what
+turned “reporter NPE on MIUI” into a specific, reproducible dependency conflict.
 
