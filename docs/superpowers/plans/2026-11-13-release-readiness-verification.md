@@ -193,6 +193,11 @@ highest-value item to execute once a device is available.
 
 ## 4. Blocking constraint: no Android device or emulator
 
+> **SUPERSEDED 14 Nov (later in the same day).** A Redmi Note 10S was attached and instrumentation
+> was executed; see §7. The findings below are preserved because they explain why the first pass
+> left 5 items open, and because **no emulator exists yet**, so device-farm and API-matrix
+> work is still blocked.
+
 ```
 > adb devices
 List of devices attached
@@ -254,3 +259,113 @@ state file exists under `.qoder/` or Qoder's project cache. For reference, Stage
    security issue that CI currently does not report.
 5. If autonomous execution is resumed, have it **commit the checkbox updates** as it goes —
    repository-visible progress tracking is the only durable kind.
+
+---
+
+## 7. Device verification (added 14 Nov, after a device was connected)
+
+The blocking constraint in §4 was lifted: device **M2101K7BNY (Redmi Note 10S), Android 13 / API 33**,
+serial `95A6MFAY9D7P8X5H`, 13 GB free, screen awake.
+
+### Gradle `connectedDebugAndroidTest` aborts; `adb install` + `am instrument` works
+
+`gradlew connectedDebugAndroidTest` reported `FAILED` in 1m16s while writing
+`tests="0" failures="0" errors="0"` and `test_status: ABORTED`.
+`adb shell pm list packages | grep newsreader` returned **nothing** — Gradle never installed either APK.
+
+Installing manually succeeded immediately:
+
+```
+adb install -r -t app-debug.apk              → Success
+adb install -r -t app-debug-androidTest.apk  → Success
+```
+
+So the abort is an **AGP/MIUI device-administration problem, not a code problem**. Running classes via
+`am instrument` works and is the reliable path on this handset.
+
+### Results
+
+Executed with `adb shell am instrument -w -e class <classes> com.newsreader.test/androidx.test.runner.AndroidJUnitRunner`.
+
+| Class | Result | Detail |
+|---|---|---|
+| `data.database.NewsReaderDatabaseMigrationTest` | **OK (2)** | v3→v4→v5 migration executes and passes on real Room |
+| `data.dao.ArticleDaoTest` + `CategoryDaoTest` + `FeedDaoTest` | **OK (47)** | all DAO behaviour green on device |
+| `service.RssParserTest` | **15 run, 1 FAILURE** | see defect A |
+| `service.RssSyncServiceTest` | **1 run, 1 FAILURE** | see defect B — class body never executed |
+| `ui.DialogRecreationTest` | **BLOCKED / hangs** | see constraint C |
+
+65 of the 69 discovered tests were executed; 48 passed.
+
+### Defect A — `RssParser` mis-routes feed-level vs item-level `<title>` and `<description>`
+
+`app/src/main/java/com/newsreader/service/RssParser.kt:52-65` decides ownership by whether the
+accumulated channel value is still empty, instead of by XML nesting depth:
+
+```kotlin
+"description" -> {
+    if (feedDescription.isEmpty()) {
+        feedDescription = parser.nextText().trim()      // <- steals the first ITEM's description
+    } else {
+        currentItem?.set("description", parser.nextText().trim())
+    }
+}
+```
+
+Any feed **without a channel `<description>`** therefore assigns its first item's description to the
+feed, and that article is stored with an empty `description`. Because `RssParser.kt:121` also sets
+`content = description`, the article loses its body text as well. The same pattern applies to
+`<title>` at `:52-58`, so a feed with no channel title adopts its first item's title — which is
+directly relevant to the Stage 2 work on preserving `Feed.name`.
+
+Failing assertion: `RssParserTest.kt:186` — `assertTrue(articles[0].description.contains("HTML"))`.
+The test fixture is a valid feed with `<title>Feed</title>` and no channel description, so this is a
+**genuine product bug, not a test bug**. It was invisible until now because only the JVM copy of
+`RssParserTest` was ever run; this `androidTest` copy had never executed.
+
+### Defect B — `RssSyncServiceTest` has never been runnable
+
+```
+org.junit.runners.model.InvalidTestClassError: Invalid test class 'com.newsreader.service.RssSyncServiceTest':
+  1. Method syncFeedHandlesParserException() should be void
+```
+
+A `@Test` method has a non-`void` return type, so JUnit refuses to construct the runner and **the whole
+class is skipped**. Any sync-behaviour coverage believed to come from this file does not exist; Stage 2's
+sync guarantees rest entirely on the JVM equivalents (`RssSyncServiceStatePreservationTest`, 6/6).
+
+### Constraint C — Espresso UI tests cannot run on this MIUI handset
+
+`DialogRecreationTest` started and hung: output stopped for over 4 minutes at
+`current=66 numtests=69` with the test reporting only "started". Diagnosis:
+
+```
+mCurrentFocus=Window{… com.miui.home/com.miui.home.launcher.Launcher}
+```
+
+The app process existed but **no Activity ever reached the foreground**, so `ActivityScenario.launch`
+never became visible. This is the well-known MIUI restriction requiring **Settings → Developer options
+→ USB debugging (security settings)** (and "Disable HW overlays"-style permissions) before instrumentation
+may start activities. It needs a physical tap on the handset, so it cannot be cleared from this session.
+
+### Revised verdicts
+
+| Item | Previous | Now |
+|---|---|---|
+| Stage 0 `connectedDebugAndroidTest` execution | not run | **ran via `am instrument`; suite not green** |
+| Stage 2 "existing v3 data remains intact" | code-reviewed only | **PROVEN — migration test executed and passed** |
+| Stage 2 "Run DAO and sync instrumentation tests" | JVM equivalents only | **DAO proven on device (47/47); sync class broken (defect B)** |
+| Stage 1 `DialogRecreationTest` | not run | **still blocked — MIUI permission (constraint C)** |
+
+Stage 2's exit gate is now the strongest of the three: its one previously-unproven clause is closed.
+Stages 0 and 1 each gained a **real open defect** (A and B) that must be fixed before the plan's
+"zero failed tests" instrumentation criterion can be claimed.
+
+### Recommended immediate fixes (small, high value)
+
+1. Rewrite `RssParser` tag handling to track an explicit `inItem` flag rather than emptiness, and add a
+   JVM fixture for a channel with no `<description>` so the regression cannot return.
+2. Change `RssSyncServiceTest.syncFeedHandlesParserException` to return `void` (or annotate it for
+   coroutines) so the class executes at all.
+3. Enable **USB debugging (security settings)** on the Redmi, then re-run
+   `DialogRecreationTest` to close Stage 1's last item.

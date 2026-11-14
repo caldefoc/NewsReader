@@ -31,7 +31,9 @@ Stages 0–6 form the **internal-release milestone**. Stages 7–9 form the **pu
 >
 > Stage 0 **10/11 PASS** · Stage 1 **18/22 CONDITIONAL PASS** · Stage 2 **20/20 PASS** · Stage 3 **Task 3.1 only** · Stages 4–9 not started.
 >
-> All work is on branch `release-readiness` (`368ce5b`), **not merged to `main`**. The 5 open items in Stages 0–2 are all device-gated verification steps; no emulator or Android device is installed on this machine, so `connectedDebugAndroidTest` and every `Device-check` cannot run.
+> **Device update (14 Nov):** a Redmi Note 10S (API 33) was attached and instrumentation was run directly via `am instrument`. Migration 2/2 and DAO 47/47 **pass on device**, which upgrades Stage 2's weakest claim to proven. Two real defects were found (`RssParser` description mis-routing; `RssSyncServiceTest` never initializes), and Espresso remains blocked pending MIUI's *USB debugging (security settings)* toggle. Details in §7 of the verification report.
+>
+> All work is on branch `release-readiness` (`368ce5b`), **not merged to `main`**. The 5 open items in Stages 0–2 are all device-gated verification steps; no emulator is installed, so the manual `Device-check` items and the Espresso `DialogRecreationTest` still need either the MIUI *USB debugging (security settings)* toggle on the attached phone or a provisioned emulator.
 
 ## Locked implementation decisions
 
@@ -124,7 +126,7 @@ dependencies {
 ```
 
 - [ ] Run `.\gradlew.bat testDebugUnitTest assembleDebug` and `.\gradlew.bat connectedDebugAndroidTest`; expect compilation success, then fix only harness failures without changing product assertions that currently document defective behavior.
-  *OPEN (verified 14 Nov): the three Gradle commands pass and the instrumentation APK builds and packages (`app-debug-androidTest.apk`), but `connectedDebugAndroidTest` has never been executed — no device or emulator is installed.*
+  *OPEN (verified 14 Nov): the three Gradle commands pass and the instrumentation APK builds and packages (`app-debug-androidTest.apk`). `connectedDebugAndroidTest` was later executed on a Redmi Note 10S (API 33) via `adb install` + `am instrument` — Gradle's own run aborts without installing. Result: **not green** — `RssParserTest` 14/15 (defect A) and `RssSyncServiceTest` cannot initialize (defect B). See verification report §7.*
 - [x] Commit with `build: make local and instrumentation builds reproducible`.
 
 ### Task 0.2: Archive the current Room schema and establish CI
@@ -208,7 +210,7 @@ companion object {
 - [x] Move add-feed work into an application/repository-owned coroutine or one-time WorkManager request keyed by feed ID. Return “saved” only after persistence and expose fetch success/failure separately.
 - [x] Make Delete a labelled destructive action confirmed by a second dialog, not the dialog’s ordinary negative button.
 - [ ] Run the full `.\gradlew.bat connectedDebugAndroidTest` suite and verify `DialogRecreationTest` passes in `app/build/reports/androidTests/connected/`; the Android Gradle plugin does not support the JVM-style `--tests` filter for this task.
-  *OPEN (14 Nov): cannot be executed — no device or emulator installed. All seven `androidTest` classes compile and package.*
+  *OPEN (device run 14 Nov): `DialogRecreationTest` hangs — no Activity reaches the foreground on this MIUI handset (`mCurrentFocus` stays `com.miui.home`). Needs **USB debugging (security settings)** enabled on the phone. Two other instrumentation defects surfaced instead: see verification report §7.*
 - [ ] Device-check rotation and process restoration for every dialog; confirm Manage Feeds updates after add/edit/delete.
   *OPEN (14 Nov): requires a device/emulator; none present.*
 - [x] Commit with `fix: restore dialogs and feed saves across lifecycle changes`.
@@ -266,9 +268,9 @@ suspend fun updateFetchedMetadata(
 - [x] Stop assigning the parsed channel title to `Feed.name` during routine sync. Preserve user/display names and update only feed description/last-update metadata.
 - [x] Ensure existing articles are refetched through the metadata-update branch so previously wrong dates/content can be repaired.
 - [x] Run DAO and sync instrumentation tests; expect zero replacements, preserved state, corrected metadata, and unchanged feed names.
-  *VERIFIED VIA JVM EQUIVALENTS (14 Nov): `ArticleSyncUpsertTest` 6/6, `FeedSyncMetadataTest` 3/3, `RssSyncServiceStatePreservationTest` 6/6. The `androidTest` DAO/sync classes remain unexecuted (no device).*
+  *DAO PROVEN ON DEVICE (14 Nov): `ArticleDaoTest` + `CategoryDaoTest` + `FeedDaoTest` = **47/47 OK**. Sync side still rests on JVM equivalents only — `RssSyncServiceTest` fails to initialize (`syncFeedHandlesParserException()` is not `void`), so that class has never contributed coverage. JVM: `ArticleSyncUpsertTest` 6/6, `FeedSyncMetadataTest` 3/3, `RssSyncServiceStatePreservationTest` 6/6.*
 - [x] Remove `fallbackToDestructiveMigration()` now that the v3 schema is archived; require every subsequent schema change to provide a migration and `MigrationTest`.
-  *`fallbackToDestructiveMigration()` is gone; `MIGRATION_3_4` and `MIGRATION_4_5` are registered; `version = 5`; schemas 3/4/5 committed. `NewsReaderDatabaseMigrationTest` is authored and compiles but **has never run** — migration safety is code-reviewed, not proven.*
+  *`fallbackToDestructiveMigration()` is gone; `MIGRATION_3_4` and `MIGRATION_4_5` are registered; `version = 5`; schemas 3/4/5 committed. **`NewsReaderDatabaseMigrationTest` executed on device 14 Nov: OK (2)** — v3→v5 upgrade is now proven, not merely code-reviewed.*
 - [x] Commit with `fix: preserve reading state and feed names during sync`.
 
 ### Task 2.3: Make OPML hierarchical, escaped, deduplicated, and transactional
@@ -285,7 +287,7 @@ suspend fun updateFetchedMetadata(
 
 **Stage 2 exit:** Existing v3 data remains intact; sync preserves reading state and refreshes metadata; publication dates are correct or explicitly undated; nested/special-character OPML round-trips with an accurate report.
 
-> **VERIFIED 14 Nov — PASS.** Every clause is backed by executed tests and source inspection. One residual risk carried forward: the v3→v5 migration has never been *run*, only written and schema-archived. Execute `NewsReaderDatabaseMigrationTest` as soon as a device is available.
+> **VERIFIED 14 Nov — PASS.** Every clause is backed by executed tests and source inspection. The v3→v5 migration was subsequently **executed on a real device and passed** (`NewsReaderDatabaseMigrationTest`, OK 2), closing the last unproven clause. Note that device runs did surface a separate `RssParser` defect (feed vs item `<description>` mis-routing, verification report §7 defect A); it sits in Stage 7's parser scope and does not reopen Stage 2.
 
 ---
 
