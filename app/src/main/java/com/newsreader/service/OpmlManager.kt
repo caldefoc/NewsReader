@@ -49,7 +49,9 @@ data class OpmlImportResult(
     val imported: Int = 0,
     val skipped: Int = 0,
     val failed: Int = 0,
-    val failures: List<String> = emptyList()
+    val failures: List<String> = emptyList(),
+    /** True when the document held more feeds than [OpmlManager.MAX_FEEDS], so entries were dropped. */
+    val truncated: Boolean = false
 )
 
 object OpmlManager {
@@ -127,7 +129,7 @@ object OpmlManager {
                 }
             }
         }
-        return OpmlImportResult(imported, skipped, failures.size, failures)
+        return OpmlImportResult(imported, skipped, failures.size, failures, parsed.truncated)
     }
 
     /**
@@ -265,10 +267,14 @@ object OpmlManager {
         serializer.endTag(null, TAG_OUTLINE)
     }
 
-    /** One line for Settings: counts first, then the first reason anything was rejected. */
+    /**
+     * One line for Settings: counts first, then the cap note when feeds were dropped, then the first
+     * reason anything was rejected.
+     */
     fun formatImportSummary(result: OpmlImportResult): String {
         val summary = "Imported ${result.imported}, skipped ${result.skipped}, failed ${result.failed}"
-        return result.failures.firstOrNull()?.let { "$summary. $it" } ?: summary
+        val withCap = if (result.truncated) "$summary. Stopped after $MAX_FEEDS feeds" else summary
+        return result.failures.firstOrNull()?.let { "$withCap. $it" } ?: withCap
     }
 
     /** Public export writes to the shared Downloads directory and returns the path, or null on failure. */

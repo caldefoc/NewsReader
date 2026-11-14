@@ -225,6 +225,29 @@ class OpmlManagerTest {
     }
 
     @Test
+    fun parseOpmlDeduplicatesRepeatedCategoryNameAtTheSamePath() {
+        val xml = """
+            <opml version="2.0"><head><title>Dupes</title></head><body>
+              <outline text="Tech">
+                <outline type="rss" text="First" xmlUrl="https://first.example.com/feed"/>
+              </outline>
+              <outline text="Tech">
+                <outline type="rss" text="Second" xmlUrl="https://second.example.com/feed"/>
+              </outline>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(2, parsed.feeds.size)
+        assertEquals(
+            "one outline per distinct category path, not per occurrence",
+            listOf(OpmlCategory(name = "Tech", path = listOf("Tech"))),
+            parsed.categories
+        )
+    }
+
+    @Test
     fun parseOpmlStopsAtFeedCapAndMarksTruncation() {
         val feeds = (1..(OpmlManager.MAX_FEEDS + 5)).joinToString("\n") { index ->
             """    <outline type="rss" text="Feed $index" xmlUrl="https://example.com/feed-$index.xml"/>"""
@@ -485,6 +508,29 @@ class OpmlManagerTest {
     }
 
     @Test
+    fun importCreatesOneCategoryForTwoFeedsSharingANameNotYetInTheDatabase() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "First", url = "https://first.example.com/feed", categoryPath = listOf("Tech")),
+                OpmlFeed(name = "Second", url = "https://second.example.com/feed", categoryPath = listOf("Tech"))
+            ),
+            categories = listOf(OpmlCategory(name = "Tech", path = listOf("Tech")))
+        )
+
+        val result = OpmlManager.importOpml(parsed, repository)
+
+        assertEquals(2, result.imported)
+        val categories = database.categoryDao().getAllCategoriesSync()
+        assertEquals(listOf("Tech"), categories.map { it.name })
+        val sharedId = categories.single().id
+        assertEquals(
+            listOf(sharedId, sharedId),
+            database.feedDao().getAllFeedsSync().sortedBy { it.name }.map { it.categoryId }
+        )
+    }
+
+    @Test
     fun importPlacesNestedFeedUnderInnermostCategory() = runBlocking {
         val repository = repositoryWith()
 
@@ -576,6 +622,53 @@ class OpmlManagerTest {
     fun formatImportSummaryOmitsFailureDetailWhenThereAreNoFailures() {
         val summary = OpmlManager.formatImportSummary(OpmlImportResult(imported = 1, skipped = 0, failed = 0))
 
+        assertEquals("Imported 1, skipped 0, failed 0", summary)
+    }
+
+    @Test
+    fun importReportsTruncatedImportOnResultAndInSummary() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "Good", url = "https://good.example.com/feed"),
+                OpmlFeed(name = "Broken", url = "ftp://bad.example.com/feed")
+            ),
+            truncated = true
+        )
+
+        val result = OpmlManager.importOpml(parsed, repository)
+
+        assertTrue("a capped import must be visible on the result", result.truncated)
+
+        val summary = OpmlManager.formatImportSummary(result)
+        val lowered = summary.lowercase()
+        val cap = "stopped after ${OpmlManager.MAX_FEEDS}"
+        assertTrue("summary must mention the dropped feeds: $summary", lowered.contains(cap))
+        assertTrue(
+            "the cap note belongs between the counts and the failure detail: $summary",
+            lowered.indexOf(cap) > lowered.indexOf("imported ") &&
+                lowered.indexOf("invalid feed url") > lowered.indexOf(cap)
+        )
+    }
+
+    @Test
+    fun importWithoutTruncationReportsAPlainSummary() = runBlocking {
+        val repository = repositoryWith()
+        val result = OpmlManager.importOpml(
+            OpmlImport(feeds = listOf(OpmlFeed(name = "Good", url = "https://good.example.com/feed"))),
+            repository
+        )
+
+        assertFalse(result.truncated)
+
+        val summary = OpmlManager.formatImportSummary(result)
+        val lowered = summary.lowercase()
+        assertFalse("a complete import must not mention the cap: $summary", lowered.contains("stopped after"))
+        assertFalse("a complete import must not mention the cap: $summary", lowered.contains("truncat"))
+        assertFalse(
+            "a complete import must not mention the cap: $summary",
+            lowered.contains("${OpmlManager.MAX_FEEDS}")
+        )
         assertEquals("Imported 1, skipped 0, failed 0", summary)
     }
 }
