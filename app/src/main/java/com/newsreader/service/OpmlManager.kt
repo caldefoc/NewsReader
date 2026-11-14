@@ -50,13 +50,16 @@ data class OpmlImportResult(
     val skipped: Int = 0,
     val failed: Int = 0,
     val failures: List<String> = emptyList(),
-    /** True when the document held more feeds than [OpmlManager.MAX_FEEDS], so entries were dropped. */
+    /** True when one document held more feeds or more categories than [OpmlManager.MAX_FEEDS]. */
     val truncated: Boolean = false
 )
 
 object OpmlManager {
 
-    /** Hard bound on feeds read from one document: no file may grow the table without limit. */
+    /**
+     * Hard bound on feeds read from one document, and on categories it creates: no file may grow a
+     * table without limit.
+     */
     const val MAX_FEEDS = 2000
 
     private const val EXPORT_TITLE = "NewsReader Export"
@@ -85,7 +88,8 @@ object OpmlManager {
     /**
      * Applies every parsed entry inside ONE repository transaction and reports the outcome: an entry
      * whose feed already exists is skipped, an entry with an unusable url fails with a reason, and the
-     * remaining entries are inserted under a reused or newly created category.
+     * remaining entries are inserted under a reused or newly created category. Categories the document
+     * declares without any feed inside are created too, so an empty category survives the round trip.
      */
     suspend fun importOpml(parsed: OpmlImport, repository: NewsRepository): OpmlImportResult =
         withContext(Dispatchers.IO) {
@@ -96,6 +100,30 @@ object OpmlManager {
         val categoryIdsByName = mutableMapOf<String, Long>()
         repository.getAllCategoriesSync().forEach { category -> categoryIdsByName[category.name] = category.id }
         val knownUrls = repository.getAllFeedsSync().mapTo(mutableSetOf()) { normalizeUrl(it.url) }
+
+        // A category outline with no feeds is still part of the document, so the categories it declares
+        // are created here, before the feeds run. Doing it first lets the feed branch reuse them by name,
+        // which keeps exactly one row for a name that is declared standalone and also used as a feed's
+        // parent. The schema has one flat category level, so a level that only ever groups other declared
+        // categories (`News` over `News/Tech`) is flattened away just like a feed's path is. The
+        // MAX_FEEDS bound that caps feeds caps categories created from one document too, and hitting it
+        // anywhere reports truncation.
+        val groupedLevels = parsed.categories
+            .mapNotNull { it.path.dropLast(1).takeIf { parent -> parent.isNotEmpty() } }
+            .toSet()
+        var categoriesCreated = 0
+        var categoriesTruncated = false
+        parsed.categories.forEach { entry ->
+            val name = entry.name
+            when {
+                name.isBlank() || entry.path in groupedLevels || categoryIdsByName.containsKey(name) -> Unit
+                categoriesCreated >= MAX_FEEDS -> categoriesTruncated = true
+                else -> {
+                    categoryIdsByName[name] = repository.insertCategory(Category(name = name))
+                    categoriesCreated++
+                }
+            }
+        }
 
         var imported = 0
         var skipped = 0
@@ -129,7 +157,13 @@ object OpmlManager {
                 }
             }
         }
-        return OpmlImportResult(imported, skipped, failures.size, failures, parsed.truncated)
+        return OpmlImportResult(
+            imported = imported,
+            skipped = skipped,
+            failed = failures.size,
+            failures = failures,
+            truncated = parsed.truncated || categoriesTruncated
+        )
     }
 
     /**
@@ -157,7 +191,9 @@ object OpmlManager {
                     val text = parser.getAttributeValue(null, ATTR_TEXT)
                     val title = parser.getAttributeValue(null, ATTR_TITLE)
                     val name = text ?: title ?: ""
-                    val xmlUrl = parser.getAttributeValue(null, ATTR_XML_URL)
+                    // Exporters do write `xmlUrl=""` on container outlines: a blank value is absent, not
+                    // a feed with a broken url, so such an outline keeps its children categorized.
+                    val xmlUrl = parser.getAttributeValue(null, ATTR_XML_URL)?.takeIf { it.isNotBlank() }
                     val path = openOutlines.filter { it.isCategory }.map { it.name }
 
                     val isCategory = xmlUrl == null && name.isNotBlank()
@@ -277,9 +313,16 @@ object OpmlManager {
         return result.failures.firstOrNull()?.let { "$withCap. $it" } ?: withCap
     }
 
-    /** Public export writes to the shared Downloads directory and returns the path, or null on failure. */
-    suspend fun exportOpml(context: Context, feeds: List<Feed>, categories: List<Category>): String? =
+    /**
+     * Public export writes to the shared Downloads directory and returns the path, or null on failure.
+     * A write that breaks half way leaves a document the user could pick as an import source, so the
+     * file this call created is removed before null is reported.
+     */
+    suspend fun exportOpml(feeds: List<Feed>, categories: List<Category>): String? =
         withContext(Dispatchers.IO) {
+            // Recorded as soon as the file has been opened, so a failure can only delete a document this
+            // call created; anything else in Downloads is left alone.
+            var created: File? = null
             try {
                 val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(
                     android.os.Environment.DIRECTORY_DOWNLOADS
@@ -291,14 +334,15 @@ object OpmlManager {
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val file = File(downloadsDir, "newsreader_export_$stamp.opml")
 
-                FileOutputStream(file).use { outputStream ->
-                    writeOpml(outputStream, feeds, categories)
-                }
+                val outputStream = FileOutputStream(file)
+                created = file
+                outputStream.use { writeOpml(it, feeds, categories) }
 
                 Log.d("OpmlManager", "OPML exported to: ${file.absolutePath}")
                 file.absolutePath
             } catch (e: Exception) {
                 Log.e("OpmlManager", "Error exporting OPML", e)
+                created?.let { file -> runCatching { file.delete() } }
                 null
             }
         }
@@ -318,7 +362,8 @@ object OpmlManager {
 
     /**
      * Canonical form used for duplicate checks only: scheme and host lower-cased, default port and one
-     * trailing slash dropped. Stored urls keep the spelling the document used.
+     * trailing slash dropped, userinfo kept because `alice@host` and `bob@host` are different feeds.
+     * Stored urls keep the spelling the document used.
      */
     private fun normalizeUrl(rawUrl: String): String = runCatching {
         val trimmed = rawUrl.trim()
@@ -335,7 +380,8 @@ object OpmlManager {
         }
         val query = uri.rawQuery?.let { "?$it" }.orEmpty()
         val fragment = uri.rawFragment?.let { "#$it" }.orEmpty()
-        "$scheme://$host${if (keepsPort) ":$port" else ""}$path$query$fragment"
+        val userInfo = uri.rawUserInfo?.let { "$it@" }.orEmpty()
+        "$scheme://$userInfo$host${if (keepsPort) ":$port" else ""}$path$query$fragment"
     }.getOrElse { rawUrl.trim() }
 
     /** One open `<outline>`: its name and whether it groups feeds rather than being one. */

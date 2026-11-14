@@ -1,6 +1,7 @@
 package com.newsreader.service
 
 import android.content.Context
+import android.os.Environment
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.newsreader.data.dao.FeedDao
@@ -8,10 +9,14 @@ import com.newsreader.data.database.NewsReaderDatabase
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
 import com.newsreader.data.repository.NewsRepository
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -21,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
@@ -46,6 +52,7 @@ class OpmlManagerTest {
 
     @After
     fun teardown() {
+        unmockkAll()
         database.close()
     }
 
@@ -62,6 +69,14 @@ class OpmlManagerTest {
     }
 
     private fun parseOf(xml: String): OpmlImport = OpmlManager.parseOpml(stream(xml))
+
+    /** Names of the export files sitting in the (shadow) public Downloads directory right now. */
+    private fun exportedOpmlFiles(): Set<String> {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        return downloads.listFiles()?.mapNotNull { file ->
+            file.name.takeIf { it.startsWith("newsreader_export_") && it.endsWith(".opml") }
+        }?.toSet().orEmpty()
+    }
 
     // ------------------------------------------------------------------ parse: hierarchy
 
@@ -153,6 +168,25 @@ class OpmlManagerTest {
 
         assertTrue(parsed.categories.map { it.name }.containsAll(listOf("Empty", "ByTitleOnly")))
         assertEquals(listOf("ByTitleOnly"), parsed.feeds[0].categoryPath)
+    }
+
+    @Test
+    fun parseOpmlTreatsBlankXmlUrlAsCategoryNotFeed() {
+        // Real-world exporters put an empty xmlUrl on container outlines; such an outline is a category.
+        val xml = """
+            <opml version="2.0"><head><title>Blank</title></head><body>
+              <outline text="News" xmlUrl="">
+                <outline type="rss" text="Ars" xmlUrl="https://ars.example.com/feed"/>
+              </outline>
+            </body></opml>
+        """.trimIndent()
+
+        val parsed = parseOf(xml)
+
+        assertEquals(1, parsed.feeds.size)
+        assertEquals("Ars", parsed.feeds[0].name)
+        assertEquals(listOf("News"), parsed.feeds[0].categoryPath)
+        assertTrue(parsed.categories.map { it.name }.contains("News"))
     }
 
     // ------------------------------------------------------------------ parse: feed typing
@@ -426,7 +460,10 @@ class OpmlManagerTest {
                 categoryPath = categoryPath
             )
         ),
-        categories = categoryPath.map { OpmlCategory(it, listOf(it)) }
+        // Mirrors parseOpml: one declared category per outline level, each carrying its own path.
+        categories = categoryPath.mapIndexed { index, categoryName ->
+            OpmlCategory(name = categoryName, path = categoryPath.subList(0, index + 1).toList())
+        }
     )
 
     @Test
@@ -470,6 +507,46 @@ class OpmlManagerTest {
             .insertFeed(Feed(id = 7, name = "Existing", url = "https://example.com/feed"))
 
         val result = OpmlManager.importOpml(singleFeedDocument("HTTPS://Example.COM:443/feed/"), repository)
+
+        assertEquals(0, result.imported)
+        assertEquals(1, result.skipped)
+        assertEquals(1, database.feedDao().getAllFeedsSync().size)
+    }
+
+    @Test
+    fun importKeepsFeedsThatDifferOnlyByUserInfo() = runBlocking {
+        // Credentialed endpoints are distinct feeds: dropping the userinfo silently loses them.
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "Alice", url = "http://alice@example.com/feed"),
+                OpmlFeed(name = "Bob", url = "http://bob@example.com/feed"),
+                OpmlFeed(name = "Anonymous", url = "http://example.com/feed")
+            )
+        )
+
+        val result = OpmlManager.importOpml(parsed, repository)
+
+        assertEquals(3, result.imported)
+        assertEquals(0, result.skipped)
+        assertEquals(0, result.failed)
+        assertEquals(
+            listOf(
+                "http://alice@example.com/feed",
+                "http://bob@example.com/feed",
+                "http://example.com/feed"
+            ),
+            database.feedDao().getAllFeedsSync().sortedBy { it.id }.map { it.url }
+        )
+    }
+
+    @Test
+    fun importStillDedupesUrlWithUserInfoIgnoringCasePortAndTrailingSlash() = runBlocking {
+        val repository = repositoryWith()
+        database.feedDao()
+            .insertFeed(Feed(id = 7, name = "Credentialed", url = "https://user:pw@example.com:443/feed/"))
+
+        val result = OpmlManager.importOpml(singleFeedDocument("HTTPS://user:pw@Example.COM/feed"), repository)
 
         assertEquals(0, result.imported)
         assertEquals(1, result.skipped)
@@ -528,6 +605,112 @@ class OpmlManagerTest {
             listOf(sharedId, sharedId),
             database.feedDao().getAllFeedsSync().sortedBy { it.name }.map { it.categoryId }
         )
+    }
+
+    @Test
+    fun importCreatesChildlessCategoryDeclaredByTheDocument() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(categories = listOf(OpmlCategory(name = "Empty", path = listOf("Empty"))))
+
+        val result = OpmlManager.importOpml(parsed, repository)
+
+        assertEquals(0, result.imported)
+        assertEquals(listOf("Empty"), database.categoryDao().getAllCategoriesSync().map { it.name })
+        assertFalse("a document inside the caps must not report truncation", result.truncated)
+    }
+
+    @Test
+    fun importCreatesOneRowWhenANameIsBothStandaloneCategoryAndFeedParent() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "Ars", url = "https://ars.example.com/feed", categoryPath = listOf("Tech"))
+            ),
+            categories = listOf(OpmlCategory(name = "Tech", path = listOf("Tech")))
+        )
+
+        val result = OpmlManager.importOpml(parsed, repository)
+
+        assertEquals(1, result.imported)
+        val category = database.categoryDao().getAllCategoriesSync().single()
+        assertEquals(category.id, database.feedDao().getAllFeedsSync().single().categoryId)
+    }
+
+    @Test
+    fun importReusesOneNewCategoryForTwoFeedsWhenTheDocumentDeclaresNoCategories() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            feeds = listOf(
+                OpmlFeed(name = "First", url = "https://first.example.com/feed", categoryPath = listOf("Tech")),
+                OpmlFeed(name = "Second", url = "https://second.example.com/feed", categoryPath = listOf("Tech"))
+            ),
+            categories = emptyList()
+        )
+
+        OpmlManager.importOpml(parsed, repository)
+
+        val categories = database.categoryDao().getAllCategoriesSync()
+        assertEquals(listOf("Tech"), categories.map { it.name })
+        assertEquals(
+            categories.single().id,
+            database.feedDao().getAllFeedsSync().map { it.categoryId }.toSet().single()
+        )
+    }
+
+    @Test
+    fun importCapsCategoriesFromOneDocumentAndReportsTruncation() = runBlocking {
+        val repository = repositoryWith()
+        val parsed = OpmlImport(
+            categories = (1..OpmlManager.MAX_FEEDS + 3).map { index ->
+                OpmlCategory(name = "Category $index", path = listOf("Category $index"))
+            }
+        )
+
+        val result = OpmlManager.importOpml(parsed, repository)
+
+        assertTrue("a document cut by the category cap must report truncation", result.truncated)
+        assertEquals(OpmlManager.MAX_FEEDS, database.categoryDao().getAllCategoriesSync().size)
+    }
+
+    @Test
+    fun exportThenImportRoundTripsChildlessAndPopulatedCategories() = runBlocking {
+        val repository = repositoryWith()
+        val xml = writeToString(
+            feeds = listOf(Feed(id = 1, name = "Ars Technica", url = "https://ars.example.com/rss", categoryId = 1)),
+            categories = listOf(Category(id = 1, name = "Tech"), Category(id = 2, name = "Empty"))
+        )
+
+        val result = OpmlManager.importOpml(parseOf(xml), repository)
+
+        assertEquals(1, result.imported)
+        assertEquals(0, result.failed)
+        assertFalse(result.truncated)
+        val categories = database.categoryDao().getAllCategoriesSync()
+        assertEquals(listOf("Empty", "Tech"), categories.map { it.name }.sorted())
+        assertEquals(
+            categories.single { it.name == "Tech" }.id,
+            database.feedDao().getAllFeedsSync().single().categoryId
+        )
+    }
+
+    @Test
+    fun importOfBlankXmlUrlContainerKeepsItsChildCategorized() = runBlocking {
+        val repository = repositoryWith()
+        val xml = """
+            <opml version="2.0"><head><title>Blank</title></head><body>
+              <outline text="News" xmlUrl="">
+                <outline type="rss" text="Ars" xmlUrl="https://ars.example.com/feed"/>
+              </outline>
+            </body></opml>
+        """.trimIndent()
+
+        val result = OpmlManager.importOpml(parseOf(xml), repository)
+
+        assertEquals(0, result.failed)
+        assertEquals(1, result.imported)
+        val categories = database.categoryDao().getAllCategoriesSync()
+        assertEquals(listOf("News"), categories.map { it.name })
+        assertEquals(categories.single().id, database.feedDao().getAllFeedsSync().single().categoryId)
     }
 
     @Test
@@ -670,6 +853,37 @@ class OpmlManagerTest {
             lowered.contains("${OpmlManager.MAX_FEEDS}")
         )
         assertEquals("Imported 1, skipped 0, failed 0", summary)
+    }
+
+    // ------------------------------------------------------------------ export: a failed write cleans up
+
+    @Test
+    fun failedExportLeavesNoTruncatedFileBehind() = runBlocking {
+        // Positive control: under Robolectric the public Downloads directory is a writable shadow dir,
+        // so the file the failing call creates really is the one this test has to look for.
+        val control = OpmlManager.exportOpml(
+            feeds = listOf(Feed(id = 1, name = "Ars", url = "https://ars.example.com/rss")),
+            categories = listOf(Category(id = 1, name = "Tech"))
+        )
+        assertNotNull("a successful export must still land in Downloads and return its path", control)
+        assertTrue("the control export must exist", File(control!!).exists())
+        File(control).delete()
+
+        mockkObject(OpmlManager)
+        every { OpmlManager.writeOpml(any(), any(), any()) } throws IOException("simulated disk full")
+
+        val exportedBefore = exportedOpmlFiles()
+        val path = OpmlManager.exportOpml(
+            feeds = listOf(Feed(id = 2, name = "Crunch", url = "https://crunch.example.com/rss")),
+            categories = emptyList()
+        )
+
+        assertNull("a failed export must not report a path", path)
+        assertEquals(
+            "a half-written export must not stay in the user's Downloads folder",
+            exportedBefore,
+            exportedOpmlFiles()
+        )
     }
 }
 

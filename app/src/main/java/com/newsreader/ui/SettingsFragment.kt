@@ -167,7 +167,7 @@ class SettingsFragment : PreferenceFragmentCompat(),
             try {
                 val feeds = repository.getAllFeedsSync()
                 val categories = repository.getAllCategoriesSync()
-                val filePath = OpmlManager.exportOpml(ctx, feeds, categories)
+                val filePath = OpmlManager.exportOpml(feeds, categories)
                 if (filePath != null) {
                     Toast.makeText(ctx, "OPML exported to Downloads folder\n$filePath", Toast.LENGTH_LONG).show()
                 } else {
