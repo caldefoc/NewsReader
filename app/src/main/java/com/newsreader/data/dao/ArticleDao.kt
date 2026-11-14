@@ -54,7 +54,9 @@ interface ArticleDao {
     @Query("UPDATE articles SET content = :content WHERE id = :id")
     suspend fun updateContent(id: Long, content: String)
     
-    @Query("DELETE FROM articles WHERE isRead = 1 AND isFavorite = 0 AND pubDate < :cutoffTime")
+    // pubDate > 0 excludes the undated sentinel: 0L means "no publication date known", not 1970, so
+    // cache cleanup must never treat it as older than the cutoff.
+    @Query("DELETE FROM articles WHERE isRead = 1 AND isFavorite = 0 AND pubDate > 0 AND pubDate < :cutoffTime")
     suspend fun deleteOldReadArticles(cutoffTime: Long)
     
     @Query("SELECT COUNT(*) FROM articles WHERE isRead = 0")

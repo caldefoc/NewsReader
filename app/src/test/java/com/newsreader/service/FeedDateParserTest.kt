@@ -24,6 +24,30 @@ class FeedDateParserTest {
     }
 
     @Test
+    fun rfcWithWrongWeekdayStillReturnsExactEpoch() {
+        // 2026-11-03 is a Tuesday; real feeds regularly emit a stale or off-by-one weekday.
+        // A wrong weekday must not discard an otherwise valid publication date.
+        val correctWeekday = parse("Tue, 03 Nov 2026 18:25:45 +0000")
+        val wrongWeekday = parse("Mon, 03 Nov 2026 18:25:45 +0000")
+
+        assertEquals(1793730345000L, correctWeekday)
+        assertEquals(1793730345000L, wrongWeekday)
+        assertEquals(correctWeekday, wrongWeekday)
+    }
+
+    @Test
+    fun rfcWithGarbledOrAbsentWeekdayStillReturnsExactEpoch() {
+        listOf(
+            "Mon 03 Nov 2026 18:25:45 +0000",
+            "Xyz, 03 Nov 2026 18:25:45 +0000",
+            "Tuesday, 03 Nov 2026 18:25:45 +0000",
+            "03 Nov 2026 18:25:45 +0000"
+        ).forEach { value ->
+            assertEquals("Weekday in '$value' must not gate the parse", 1793730345000L, parse(value))
+        }
+    }
+
+    @Test
     fun rfcNumericOffsetIsApplied() {
         assertEquals(1793748345000L, parse("Tue, 03 Nov 2026 18:25:45 -0500"))
     }
@@ -90,6 +114,14 @@ class FeedDateParserTest {
         assertNull(parse("not-a-date"))
         assertNull(parse("Tue, 03 Nov 2026 18:25 XYZ"))
         assertNull(parse("2024-02-30T10:15:00Z"))
+    }
+
+    @Test
+    fun instantsBeyondTheMillisecondRangeReturnNullWithoutThrowing() {
+        // A far-future date must become undated, not an exception that empties the whole feed.
+        assertNull(parse("+999999999-06-15T08:30:00Z"))
+        assertNull(parse("+999999999-06-15T08:30:00"))
+        assertNull(parse("Mon, 15 Jun +999999999 08:30:00 +0000"))
     }
 
     @Test

@@ -290,6 +290,27 @@ class ArticleDaoTest {
     }
 
     @Test
+    fun deleteOldReadArticlesKeepsUndated() = runBlocking {
+        val feedId = insertTestFeed()
+        // pubDate == 0L is the "undated" sentinel, not a 1970 timestamp, so a positive cutoff
+        // must never delete it even when it is read and not favorited.
+        articleDao.insertArticle(Article(
+            feedId = feedId, title = "Undated Read", link = "",
+            isRead = true, isFavorite = false, pubDate = 0L, guid = "g1"
+        ))
+        articleDao.insertArticle(Article(
+            feedId = feedId, title = "Expired Read", link = "",
+            isRead = true, isFavorite = false, pubDate = 100L, guid = "g2"
+        ))
+
+        articleDao.deleteOldReadArticles(1000L)
+
+        val remaining = articleDao.getAllArticles().first()
+        assertEquals(1, remaining.size)
+        assertEquals("Undated Read", remaining[0].title)
+    }
+
+    @Test
     fun emptyDatabaseReturnsEmptyList() = runBlocking {
         val result = articleDao.getAllArticles().first()
         assertTrue(result.isEmpty())
