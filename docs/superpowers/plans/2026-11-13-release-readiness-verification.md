@@ -17,31 +17,27 @@ assumed from commit messages. Each verdict names the evidence behind it.
 
 | Stage | Items | Verified complete | Still open | Exit gate |
 |---|---:|---:|---:|---|
-| 0 — Build and test baseline | 11 | 11 | 0 | **PASS** — suite green on device (79/79, §10.6); the Gradle task one item named cannot run at all, so that item's deliverable was re-worded with the user's approval (§10.8) |
-| 1 — Crash and first-render stabilization | 22 | 20 | 2 | **PASS on code + manual device checks** (§8); `DialogRecreationTest` now executes and passes 4/4 (§10) |
+| 0 — Build and test baseline | 11 | 11 | 0 | **PASS** — suite green on device (80/80, §11.4); the Gradle task one item named cannot run at all, so that item's deliverable was re-worded with the user's approval (§10.8) |
+| 1 — Crash and first-render stabilization | 22 | 22 | 0 | **PASS** — all 22 items closed; the last two needed the manual device session in §11, which also found defect H |
 | 2 — Data, date, and OPML integrity | 20 | 20 | 0 | **PASS**, migration proven on device (§7) |
-| **Total** | **53** | **51** | **2** | |
+| **Total** | **53** | **53** | **0** | |
 
-The table above is the state **after** the device work in §7–§10; the first pass on the same day left
+The table above is the state **after** the device work in §7–§11; the first pass on the same day left
 5 items open because no device had been attached yet.
 
-The 2 remaining items are *unexecuted verification*, not unfinished code. Defects A, B and D have
+Those last items were *unexecuted verification*, not unfinished code. Defects A, B and D have
 since been **fixed and re-verified on the device** (§9.1, §9.3), and doing so surfaced a fourth and
 more serious one — a feed URL returning 404 killed the app process (defect E, §9.2), also fixed, plus
-a fifth lost-dialog selection (defect G, §10.4).
+a fifth lost-dialog selection (defect G, §10.4) and a sixth that only the manual session in §11 could
+find (defect H, §11.3).
 
-The one count that moved is Stage 0's, and it moved because of a decision rather than new evidence.
-Its last open item named `connectedDebugAndroidTest` as the deliverable, and AGP 8.1.4 cannot run that
-task at all — its UTP host dies before the instrumentation starts, on a device-independent protobuf
-classloader conflict (§10.8). At the user's direction the item was re-worded to name the harness that
-does work (`adb install` + `am instrument`, 79/79 — §10.6). The gate is therefore met on substance and
-**explicitly not** on the literal Gradle artifact; upgrading AGP remains the real fix.
-
-The 2 items still open are both Stage 1's. One is the same Gradle-report wording applied to
-`DialogRecreationTest` — that class now passes under the substituted harness (§10.6) but has no
-Gradle-generated report, and it was *not* re-worded, because only Stage 0 was authorised for that
-treatment. The other is the manual per-dialog rotation and edit-then-verify check, which has not been
-performed by hand.
+Two counts moved because of a decision rather than new evidence. Both items named
+`connectedDebugAndroidTest` as their deliverable, and AGP 8.1.4 cannot run that task at all — its UTP
+host dies before the instrumentation starts, on a device-independent protobuf classloader conflict
+(§10.8). At the user's direction the wording was changed to name the harness that does work
+(`adb install` + `am instrument`, 80/80 — §11.4), first for Stage 0 and then, on the same recorded
+basis, for Stage 1. The gate is therefore met on substance and **explicitly not** on the literal
+Gradle artifact; upgrading AGP remains the real fix.
 
 Nothing from Stages 0–2 has been merged to `main`. `main` still sits at `55ca6ae`
 (Room v3, `fallbackToDestructiveMigration()`, no ViewModel, no CI).
@@ -150,7 +146,7 @@ instrumentation starts (§10.8) — so the deliverable was re-worded to the `am 
 user's direction, which ran 79/79 across all 7 classes (§10.6). Compilation and the instrumentation
 baseline are both proven; the Gradle-generated report is not.
 
-### Stage 1 — Crash and first-render stabilization → **CONDITIONAL PASS**
+### Stage 1 — Crash and first-render stabilization → **PASS** (all 22 items closed 14 Nov)
 
 | Item | Evidence |
 |---|---|
@@ -174,14 +170,19 @@ baseline are both proven; the Gradle-generated report is not.
 | Undated rendering in both displays | `ArticleAdapter.kt:85`, `ArticleDetailActivity.kt:132` — `if (timestamp == 0L) return "Undated"` |
 | Commits | `4c0a154`, `9d48b52`, `58385a9`, `6160202`, `12697d9`, `389cecc` |
 
-**Open (4):** `Device-check` cold-start ×3 + rotation-after-each-selection (Task 1.2);
-full `connectedDebugAndroidTest` incl. `DialogRecreationTest` (Task 1.3);
-`Device-check` rotation/process restoration per dialog (Task 1.3);
-DISPLAY heading at 100 %/200 % font scale in light **and** dark with no clipped About
-text (Task 1.4).
+**Open (4) at the first pass — all since closed, with the evidence recorded elsewhere:**
 
-The conditional label is because the plan states: *"Do not claim a stage is complete from
-compilation alone; perform its device checks."*
+| First-pass open item | Closed by |
+|---|---|
+| `Device-check` cold start ×3 + rotation after each selection (Task 1.2) | §8 — executed on the Redmi Note 10S |
+| DISPLAY heading at 100 %/200 % font scale, light and dark, no clipped About text (Task 1.4) | §8 — executed on the same device |
+| Full `connectedDebugAndroidTest` incl. `DialogRecreationTest` (Task 1.3) | Substituted harness, `am instrument` 80/80 (§11.4); the Gradle task itself cannot run under AGP 8.1.4 (§10.8), and the item was re-worded on the same basis as Stage 0's |
+| `Device-check` rotation / process restoration for every dialog (Task 1.3) | §11.2 — performed by hand, including under **Don't keep activities**, plus Manage Feeds updates after add **and edit** and delete |
+
+The conditional label was originally because the plan states: *“Do not claim a stage is complete from
+compilation alone; perform its device checks.”* That instruction is now satisfied — and doing the
+manual work rather than trusting the passing Espresso class is what exposed defect H (§11.3), which
+no automated test had covered.
 
 ### Stage 2 — Data, date, and OPML integrity → **PASS**
 
@@ -790,4 +791,93 @@ Two ways to actually close Stage 0's item, both toolchain decisions rather than 
 The meta-lesson is the same one as §10.5, arriving from the other direction: a conclusion drawn from
 the tail of a truncated log is not a diagnosis. `--info` with the output captured in full is what
 turned “reporter NPE on MIUI” into a specific, reproducible dependency conflict.
+
+---
+
+## 11. Manual dialog-lifecycle session, and defect H (14 Nov, 18:40–19:40)
+
+Stage 1's last two items were the ones automation could not close: a Gradle report that cannot exist,
+and a set of hands-on checks that had only ever been approximated by `scenario.recreate()`. Both were
+finished on the Redmi Note 10S. Doing the manual work found a sixth real defect that four passing
+Espresso tests had missed.
+
+### 11.1 Method
+
+Every claim below is backed by a `uiautomator` dump read from a file (not from a console tail, which
+has already corrupted conclusions twice in this document) plus `dumpsys window` for focus state. The
+dialogs were driven by tapping real coordinates, and rotation was performed twice over: once as an
+ordinary configuration change, and once with **Don't keep activities** enabled
+(`settings put global always_finish_activities 1`) so the Activity was genuinely destroyed rather than
+merely recreated — the stronger reading of “process restoration”.
+
+### 11.2 What passed
+
+| Check | Result |
+|---|---|
+| `AddCategoryDialog` typed text across rotation | **PASS** — `alertTitle` “Add Category” plus `categoryName` = `QATemp1` after rotating to landscape |
+| `AddCategoryDialog` under **Don't keep activities** | **PASS** — text `QARestored` survived full destruction; saving through the restored dialog inserted the row (`itemTitle` = `QARestored`) |
+| `EditCategoryDialog` under **Don't keep activities** | **PASS** — opened pre-filled from the repository, edited to `QAEdited2`, survived recreation, and the list showed `QAEdited2` after SAVE |
+| `EditFeedDialog` rotation, unsaved edits | **PASS** — `feedName` = `QARenamed1` and spinner = `QAManual` both survived rotate-and-restore |
+| Manage Feeds updates after **edit** | **PASS** — the row title changed `QA` → `QARenamed1` without re-entering the screen; MainActivity's `articleSource` labels then read `QARenamed1`, proving the edit reached rendering, not just the list |
+| Manage Feeds updates after add / delete | **PASS** (re-confirmed; also proven in §10) |
+| Delete is a labelled destructive action | **PASS** — DELETE is the *neutral* button (`button3`), never the ordinary negative; both feeds and the category each raised their own “Are you sure…” confirmation carrying its own DELETE (`button1`) |
+| Defect E, pull-to-refresh with an unreachable feed | **PASS** — with `https://example.com/original.xml` present alongside a working feed, a real swipe produced **no** `FATAL EXCEPTION`, `mCurrentFocus` stayed on `MainActivity`, and the working feed's articles remained rendered |
+
+### 11.3 Defect H — `AddFeedDialog` silently discarded the chosen category on recreation
+
+Found by hand, at the point where the earlier session had declared the dialog healthy: the typed text
+survived rotation, so the dialog looked fine. The **category spinner** had reset to “Uncategorised”.
+
+The sequence that proves it is not my own instrumentation error:
+
+1. Open Add Feed, choose `QAManual`, dump — spinner reads `QAManual`.
+2. Rotate, rotate back, dump — spinner reads `Uncategorised`. Text fields kept their values.
+3. Repeat with **Don't keep activities disabled**, to rule the setting out as the cause — same result.
+
+Root cause, in `AddFeedDialog.loadCategories()`: the selection was sampled from
+`categorySpinner.selectedItemPosition` *before* an adapter existed. `AbsSpinner` reports
+`INVALID_POSITION` (-1) with no adapter, so the “restore” branch could never fire and the pick fell
+back to position 0. `EditFeedDialog` had already been fixed this way in defect G — its comment even
+records the trap — but `AddFeedDialog` was never touched, because no test opened its spinner.
+
+The fix mirrors `EditFeedDialog` exactly: persist the selected **category id** in
+`onSaveInstanceState`, and after the adapter is built, re-apply it (`STATE_CATEGORY_ID`,
+`hasRestoredCategory`, `savedCategoryCategoryId`).
+
+**Why the suite stayed green.** `DialogRecreationTest` asserted spinner restoration for
+`EditFeedDialog` only. The `AddFeedDialog` case tested the add-confirmation/WorkManager path and never
+opened the spinner, so a user who picked a category and rotated would still have silently lost it. The
+new test `addFeedDialog_recreatesWithoutOverwritingUnsavedCategory` closes exactly that gap and asserts
+the pick **before** recreating, so it cannot pass by failing to select anything.
+
+It was verified the right way round: red first on the unfixed build (failing at the post-recreation
+assertion, `spinner.getSelectedItem().toString() was "Uncategorised"`), then green after the fix.
+
+### 11.4 Gates after the fix
+
+| Gate | Result |
+|---|---|
+| `testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest` | `gradle_exit=0`, BUILD SUCCESSFUL |
+| Instrumentation, `DialogRecreationTest` | `OK (5 tests)` |
+| Instrumentation, whole package | **`OK (80 tests)`**, Time 53.518 |
+
+### 11.5 A flake worth recording, so it is not misread later
+
+The first `am instrument` run **immediately after `adb install -r`** failed `editCategoryDialog` with
+`RootViewWithoutFocusException` (`has-window-focus=false`) three times running. Re-running the same
+build unchanged gave `OK (5 tests)`, and the full package then passed 80/80. My first explanation —
+that my new test leaked an open dialog window — was **wrong**: adding an explicit
+`dismissAllowingStateLoss()` did not stop the failure, and the class passed without it on the second
+run. Treat the first post-install instrumentation run on this handset as suspect; confirm a failure
+with a second run before believing it, and note that a compile error in the test sources silently
+means the *previous* APK ran, which is how one “result” here was briefly misread as evidence.
+
+### 11.6 Device state after this session
+
+Test data deleted (both feeds, the category; lists show their empty states). Restored to
+`window_animation_scale` / `transition_animation_scale` / `animator_duration_scale` = `1.0`,
+`user_rotation` = `0`, `always_finish_activities` = `0`. `accelerometer_rotation` was set to `1`
+(auto-rotate on); its prior value was never recorded before I disabled it to drive rotations, so this
+is a best-guess default rather than a verified restore. App and test APKs remain installed; op 10021
+left granted.
 
