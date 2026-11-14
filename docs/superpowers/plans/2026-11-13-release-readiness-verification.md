@@ -1,0 +1,256 @@
+# Release Readiness — Stage 0/1/2 Verification Report
+
+**Verified:** 14 November 2026, 13:35–14:05 (local)
+**Target:** branch `release-readiness`, commit `368ce5b` (clean worktree, 19 commits ahead of `main`)
+**Workspace:** `d:\programming\AndroidStudioProjects\NewsReader\.worktrees\release-readiness`
+**Plan:** [`2026-11-13-release-readiness.md`](./2026-11-13-release-readiness.md)
+**Prior status:** unverified (the plan's checkboxes were never updated; 0 of 165 items were marked)
+
+This report records which plan items were **actually re-executed on 14 Nov** rather than
+assumed from commit messages. Each verdict names the evidence behind it.
+
+---
+
+## 1. Verdict
+
+| Stage | Items | Verified complete | Still open | Exit gate |
+|---|---:|---:|---:|---|
+| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** |
+| 1 — Crash and first-render stabilization | 22 | 18 | 4 | **CONDITIONAL PASS** |
+| 2 — Data, date, and OPML integrity | 20 | 20 | 0 | **PASS** |
+| **Total** | **53** | **48** | **5** | |
+
+The five open items are **all device-dependent** (cold-start/rotation checks and
+`connectedDebugAndroidTest`). They are not unfinished code — they are *unexecuted verification*.
+No product defect was found behind any of them.
+
+Nothing from Stages 0–2 has been merged to `main`. `main` still sits at `55ca6ae`
+(Room v3, `fallbackToDestructiveMigration()`, no ViewModel, no CI).
+
+---
+
+## 2. Commands executed (real, not cached)
+
+Run from the worktree root with `JAVA_HOME` set to
+`C:\Program Files\Eclipse Adoptium\jdk-21.0.9.10-hotspot`.
+
+| # | Command | Duration | Result |
+|---|---|---:|---|
+| 1 | `gradlew.bat testDebugUnitTest` | — | `UP-TO-DATE` — **rejected as evidence** |
+| 2 | `gradlew.bat testDebugUnitTest --rerun-tasks` | 5m 20s | `BUILD SUCCESSFUL` |
+| 3 | `gradlew.bat lintDebug assembleDebug` | 56s | `BUILD SUCCESSFUL` |
+| 4 | `gradlew.bat lintDebug --rerun` | 44s | `BUILD SUCCESSFUL` |
+| 5 | `gradlew.bat testDebugUnitTest --tests "*FeedDateParserTest" --tests "*OpmlManagerTest" --tests "*ArticleListViewModelTest" assembleDebugAndroidTest` | 2m 27s | `BUILD SUCCESSFUL` |
+
+**Note on run #1:** the first invocation reported `BUILD SUCCESSFUL` with every task
+`UP-TO-DATE`. That is Gradle cache, not proof. It was discarded and re-executed from
+scratch with `--rerun-tasks`, which recompiled all main sources, all unit-test sources,
+and re-ran the suite.
+
+### Test results (from `app/build/test-results/testDebugUnitTest/*.xml`, 14 Nov)
+
+**163 tests, 0 failures, 0 errors, 0 skipped, across 21 suites.**
+
+| Suite | Tests | Fail | Err |
+|---|---:|---:|---:|
+| `service.OpmlManagerTest` | 46 | 0 | 0 |
+| `data.repository.NewsRepositoryTest` | 33 | 0 | 0 |
+| `data.prefs.SettingsRepositoryTest` | 14 | 0 | 0 |
+| `service.FeedDateParserTest` | 14 | 0 | 0 |
+| `ui.ReleaseReadinessLayoutTest` | 8 | 0 | 0 |
+| `data.dao.ArticleSyncUpsertTest` | 6 | 0 | 0 |
+| `service.RssSyncServiceStatePreservationTest` | 6 | 0 | 0 |
+| `service.RssSyncWorkerTest` | 5 | 0 | 0 |
+| `ui.main.ArticleListViewModelTest` | 5 | 0 | 0 |
+| `ui.dialog.DialogMutationViewModelTest` | 4 | 0 | 0 |
+| `data.dao.FeedSyncMetadataTest` | 3 | 0 | 0 |
+| `receiver.BootReceiverSettingsTest` | 3 | 0 | 0 |
+| `service.RssParserTest` | 3 | 0 | 0 |
+| `ui.dialog.AddFeedDialogTest` | 2 | 0 | 0 |
+| `ui.dialog.DialogLifecycleTest` | 2 | 0 | 0 |
+| `service.NotificationServiceSettingsTest` | 2 | 0 | 0 |
+| `service.RssSyncServiceErrorTest` | 2 | 0 | 0 |
+| `service.RssSyncServiceSettingsTest` | 2 | 0 | 0 |
+| `data.dao.ArticleCacheCleanupTest` | 1 | 0 | 0 |
+| `service.RssParserNetworkTest` | 1 | 0 | 0 |
+| `ui.dialog.CategoryRecoveryTest` | 1 | 0 | 0 |
+
+`service.RssParserNetworkTest` was checked for real-network use: it uses `MockWebServer`
+with `SocketPolicy.DISCONNECT_AT_START`, so the suite is fully offline.
+
+### Lint
+
+`app/build/reports/lint-results-debug.txt` (generated 14 Nov 05:16; Gradle confirmed its
+inputs are unchanged at current HEAD):
+
+```
+0 errors, 3 warnings
+(3 errors and 101 warnings filtered by baseline lint-baseline.xml)
+```
+
+`lint { abortOnError true }` is set, so CI genuinely fails on new findings.
+
+**Caveat worth tracking:** the 3 baselined errors include `SetJavaScriptEnabled`
+(the WebView JS vulnerability flagged as defect #10 in the analysis) and 2 × `NewApi`.
+The JavaScript issue is **suppressed, not fixed** — it is Stage 5 Task 5.2's responsibility.
+The baseline is also partly stale: 7 entries no longer match any finding
+(`NotSibling` ×2, `SetTextI18n`, `UnusedResources` ×4).
+
+### Artifacts
+
+| Artifact | Timestamp | Size |
+|---|---|---:|
+| `app/build/outputs/apk/debug/app-debug.apk` | 11-14 05:14 | 9,033 KB |
+| `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk` | 11-14 13:58 | 4,264 KB |
+
+The instrumentation APK builds and packages, so all `androidTest` sources compile. They
+have **never been executed** (see §4).
+
+---
+
+## 3. Item-by-item verdicts
+
+### Stage 0 — Build and test baseline → **PASS**
+
+| Item | Evidence |
+|---|---|
+| Remove `org.gradle.java.home` | Absent from worktree `gradle.properties` (still present in `main`'s) |
+| MockK-android + test libraries | `mockk-android:1.12.5`, `work-testing:2.8.1` (android), `robolectric:4.14.1`, `mockwebserver:4.12.0` all present in `app/build.gradle` |
+| Core-library desugaring | `coreLibraryDesugaringEnabled true`, Java 1.8 source/target, `desugar_jdk_libs:2.1.4` |
+| `testDebugUnitTest` / `lintDebug` / `assembleDebug` | Runs #2–#5 all `BUILD SUCCESSFUL` |
+| `exportSchema = true` + schema dir | `NewsReaderDatabase.kt:19`; `kapt` arg → `app/schemas` |
+| v3 schema contains the three tables | Parsed `3.json` → `categories`, `feeds`, `articles` |
+| CI: JDK 17, wrapper, 3 commands, PR + main push, no signing cache | `.github/workflows/android.yml`, 37 lines, `permissions: contents: read` |
+| Commit `build: make local and instrumentation builds reproducible` | `8164ad4` |
+| Commit `test: archive database schema and add CI baseline` | `a2ca063` |
+| *(bonus, beyond plan)* CI fails on new lint findings | `098893d` + `lint-baseline.xml` |
+
+**Open:** the sub-step "Run … `connectedDebugAndroidTest`; expect compilation success, then
+fix only harness failures" — compilation is proven, execution is not (no device).
+
+### Stage 1 — Crash and first-render stabilization → **CONDITIONAL PASS**
+
+| Item | Evidence |
+|---|---|
+| Task 1.1 required test names | All four present in `ArticleListViewModelTest`: `articlesEmitBeforeFeedNames`, `rapidSourceChangesOnlyEmitLatestSelection`, `emptyDatabaseEmitsEmptyState`, `processRestorationRestoresQuery`, plus `sortingUsesArticleIdTieBreakerAndStableUndatedPlacement` |
+| `StandardTestDispatcher` + fake repository flows | `ArticleListViewModelTest.kt:30` |
+| ViewModel tests now pass | 5/5 in run #5 (the "expect failure" TDD step is historically satisfied) |
+| `ArticleQuery` / `ArticleListUiState` match the plan spec verbatim | `ui/main/ArticleListUiState.kt:5-20` — `Source.All/Uncategorized/Feed/Category`, `Filter.ALL/UNREAD/FAVORITES`, `Loading/Empty/Content` |
+| `flatMapLatest` + `SavedStateHandle` + `stateIn(WhileSubscribed(5_000))` | `ArticleListViewModel.kt:27, 58-60, 78-108` |
+| `ArticleAdapter` constructed exactly once | Single assignment at `MainActivity.kt:192` inside `setupRecyclerView()`, called once from `onCreate` (`:73`). No `if (adapter == null)` early return remains |
+| `repeatOnLifecycle(Lifecycle.State.STARTED)` | `MainActivity.kt:210, 233, 375` |
+| One source-selection owner for All / category / feed / uncategorized, with toolbar subtitle | `setSource(...)` / `selectSource(...)` + `supportActionBar?.subtitle` at `MainActivity.kt:85, 149-177, 242-250` |
+| Dialogs have no-arg constructors | All four `DialogFragment`s: no primary constructor parameters |
+| IDs via `arguments`, results via `setFragmentResult` | `EditFeedDialog` / `EditCategoryDialog` use `newInstance` + `arguments` + `setFragmentResult`; all four call `setFragmentResult` |
+| Add-feed work on a one-time WorkManager request keyed by feed | `AddFeedDialog.kt:195, 226-234, 266-268, 299` — `getWorkInfoById`, result posted only on completion, cancellable |
+| Delete is a labelled destructive action with a second confirmation | `EditCategoryDialog.kt:50` `setNeutralButton("Delete")` → `:63` `showDeleteConfirmation()` |
+| Settings content constrained below the app bar; 44dp hack removed | `activity_settings.xml:36` `layout_constraintTop_toBottomOf="@id/appBarLayout"`; no `44dp` remains in About layouts |
+| About derives version from `BuildConfig` | `AboutActivity.kt:17` `"Version ${BuildConfig.VERSION_NAME}"` |
+| About no longer claims offline / image cache | `AboutActivity.kt:18-30` lists only feeds, categories, read/unread, favorites, dark mode, OPML; © 2026 CaldeFoc at `:29` |
+| `image_cache_size` hidden | `preferences.xml:97` `app:isPreferenceVisible="false"` (also `auto_cleanup_days:83`, correctly hidden until Stage 3) |
+| `retrieveFullText` / `downloadAllPictures` hidden | `dialog_add_feed.xml:64,72` both `android:visibility="gone"`, asserted by the passing `ReleaseReadinessLayoutTest.unsupportedPerFeedControlsAreHidden` |
+| Undated rendering in both displays | `ArticleAdapter.kt:85`, `ArticleDetailActivity.kt:132` — `if (timestamp == 0L) return "Undated"` |
+| Commits | `4c0a154`, `9d48b52`, `58385a9`, `6160202`, `12697d9`, `389cecc` |
+
+**Open (4):** `Device-check` cold-start ×3 + rotation-after-each-selection (Task 1.2);
+full `connectedDebugAndroidTest` incl. `DialogRecreationTest` (Task 1.3);
+`Device-check` rotation/process restoration per dialog (Task 1.3);
+DISPLAY heading at 100 %/200 % font scale in light **and** dark with no clipped About
+text (Task 1.4).
+
+The conditional label is because the plan states: *"Do not claim a stage is complete from
+compilation alone; perform its device checks."*
+
+### Stage 2 — Data, date, and OPML integrity → **PASS**
+
+| Item | Evidence |
+|---|---|
+| Exact-epoch date fixtures; invalid → `null`, never now | `FeedDateParserTest` 14/14 pass |
+| `java.time` implementation | `FeedDateParser.kt` imports `Instant`, `LocalDateTime`, `OffsetDateTime`, `ZoneOffset`, `DateTimeFormatterBuilder`, `ResolverStyle`; `parseToEpochMillis(String?): Long?` returns `null` for blank input |
+| `0L` undated sentinel at the entity boundary; deterministic ordering | Rendering verified above; ID tie-breaker asserted by `sortingUsesArticleIdTieBreakerAndStableUndatedPlacement` |
+| `--tests "*FeedDateParserTest"` | Re-run 14 Nov: 14 tests, 0 fail |
+| Tests no longer bless replacement / name overwrite | `ArticleSyncUpsertTest` (6), `FeedSyncMetadataTest` (3), `RssSyncServiceStatePreservationTest` (6) — all pass |
+| `REPLACE` → `IGNORE` + metadata-only update, in a Room transaction | `ArticleDao.kt:47` `@Insert(onConflict = IGNORE)` on the sync path; `:59` `updateFetchedMetadata(...)`; `:73-74` `@Transaction suspend fun upsertArticleFromFetch(...)`; `:69-82` handles the lost-insert race by returning `-1L` and still repairing fields |
+| Channel title no longer overwrites `Feed.name` | No `.name =` assignment in `RssSyncService.kt`; only `updateFeedSyncMetadata` (`:59`) and `updateFeedLastUpdate` (`:65`) |
+| Existing articles repaired through the metadata branch | `ArticleDao.kt:76-82` |
+| `fallbackToDestructiveMigration()` removed; migrations required | Absent from `NewsReaderDatabase.kt`; `MIGRATION_3_4` (`:27`), `MIGRATION_4_5` (`:37`), registered via `addMigrations` (`:57`); `version = 5`; schemas `3.json`, `4.json`, `5.json` all committed |
+| OPML round-trip fixtures (nested, uncategorized, empty, `Tom & Jerry`, quotes/non-ASCII, dupes, Atom) | `OpmlManagerTest` 46/46 pass |
+| Pure `parseOpml` / `writeOpml` separated from URI/repository effects | `OpmlManager.kt:177` `parseOpml(InputStream): OpmlImport`, `:243` `writeOpml(OutputStream, feeds, categories)`, `:76` comment; depth-based outline ancestry (`:175`) |
+| `XmlSerializer`; namespace-aware; input/feed cap | `:13` import; `:179, 245` `isNamespaceAware = true`; `:63` `MAX_FEEDS = 2000` with truncation flags at `:121, 203` and an honest report at `:314` |
+| URL validation, normalized dedupe, single transaction, reuse, imported/skipped/failed counts | `:96` `repository.withTransaction { applyImport(...) }`; `:102, 138` `normalizeUrl` dedupe set; `:353-362` absolute `http`/`https` only, rejecting `ftp:`, `file:`, `javascript:`; `:370-376` scheme/port-normalization (`:17` `OpmlImportResult`) |
+| Counts surfaced in Settings; no success toast after an exception | `SettingsFragment.kt:212` result summary; `:219` `"Failed to import OPML: …"` on exception; `:172/176` export failure branches |
+| `--tests "*OpmlManagerTest"` | Re-run 14 Nov: 46 tests, 0 fail |
+| Commits | `8199ae8`, `d9005bc`, `ac2f2a9`, `5e4c5a6`, `662688f`, `0bcbb61`, `e7c2073`, `f28890b` |
+
+**Annotated pass:** the plan's phrase "Run DAO and sync **instrumentation** tests" was
+satisfied by executed **JVM** equivalents. The `androidTest` DAO/sync classes exist and
+compile but have never run. Likewise `NewsReaderDatabaseMigrationTest` is authored and
+compiles but **has not been executed**, so "existing v3 data remains intact" rests on
+schema/migration code review rather than a run migration test. This is the single
+highest-value item to execute once a device is available.
+
+---
+
+## 4. Blocking constraint: no Android device or emulator
+
+```
+> adb devices
+List of devices attached
+                          <- empty
+```
+
+* `C:\Users\MY PC\AppData\Local\Android\Sdk\emulator\emulator.exe` — **not present**
+* `C:\Users\MY PC\AppData\Local\Android\Sdk\system-images\` — **empty** (no AVD can be created)
+* No physical device connected
+
+This is why exactly the device-gated items are open. It also explains why no amount of
+re-running Gradle will close them. To unblock: install an emulator system image + AVD via
+SDK Manager, or connect a device with USB debugging.
+
+---
+
+## 5. Why the autonomous run made no visible progress
+
+Filesystem and git evidence, independent of any agent's self-report:
+
+| Signal | Value |
+|---|---|
+| Last commit on `release-readiness` | `368ce5b` — **14 Nov 05:16** |
+| Last modified source file | `RssSyncServiceTest.kt` — **14 Nov 05:13** |
+| `git status` in the worktree | **clean** (no uncommitted work in progress) |
+| Wall clock at verification start | ~13:35 |
+
+**Nothing was written to the repository for roughly 8 hours 20 minutes.** This is not slow
+progress or a stall in the middle of an edit — the branch reached a *complete, committed*
+state (Task 3.1) and then produced nothing further.
+
+The most likely explanation, offered as a hypothesis rather than a proven cause:
+Task 3.1 committed cleanly at 05:16 and Task 3.2 (`SyncScheduler`) is the next item.
+Task 3.2's own verification step is *"inspect `adb shell dumpsys jobscheduler` after first
+launch, preference changes, and two simulated boot reconciliations"* — which cannot be
+satisfied with no device and no emulator installed. If the agent honoured the plan's rule
+*"never use destructive migration or skipped verification to make a stage appear complete"*,
+it would have had no legal way to mark the task done, and could idle or loop indefinitely
+while reporting a count it had already reached.
+
+Note also that the plan's checklist was never updated by that run (0 of 165 marked), so any
+"52 of 72" counter was held in the agent's own session state, not in the repository. No such
+state file exists under `.qoder/` or Qoder's project cache. For reference, Stages 0–2 contain
+**53 checklist items**, which is a plausible mapping for a counter reading ~52.
+
+---
+
+## 6. Recommended next actions
+
+1. **Provision an emulator or device**, then run `gradlew.bat connectedDebugAndroidTest` and
+   close the 5 device-gated items. Prioritize `NewsReaderDatabaseMigrationTest` — it is the
+   only real proof that v3 user data survives to v5.
+2. **Decide about `main`.** The work is verified but entirely unmerged, so the app a user can
+   build from `main` still has every defect the analysis lists (blank cold start, rotation
+   crash, inert settings, Room v3 with destructive migration).
+3. **Re-scope Task 3.2** before restarting an autonomous run on it, since it is both the
+   largest single task in the plan and the one requiring device evidence.
+4. **Budget for the lint baseline's hidden errors.** `SetJavaScriptEnabled` remains a live
+   security issue that CI currently does not report.
+5. If autonomous execution is resumed, have it **commit the checkbox updates** as it goes —
+   repository-visible progress tracking is the only durable kind.

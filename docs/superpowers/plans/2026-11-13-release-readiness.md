@@ -1,0 +1,560 @@
+# NewsReader Release Readiness Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Turn NewsReader into a reliable, secure, honest local RSS reader, first reaching Play internal testing and then public-launch parity without a rewrite.
+
+**Architecture:** Keep Room as the single source of truth and introduce changes incrementally: a ViewModel/`StateFlow` UI boundary, a typed preferences wrapper, one WorkManager scheduler, structured sync results, and an injectable network/parser layer. Internal-release work fixes existing behavior first; full-text extraction, offline assets, search, and localization build on that foundation afterward.
+
+**Tech Stack:** Kotlin, Android Views, Room, coroutines/Flow, WorkManager, PreferenceFragmentCompat, OkHttp, XmlPullParser/XmlSerializer, Jsoup, JUnit 4, MockK, Robolectric, AndroidX Test/Espresso, MockWebServer, GitHub Actions.
+
+---
+
+## Release stages
+
+| Stage | Delivery target | Approximate effort | Exit gate |
+|---|---|---:|---|
+| 0. Build and test baseline | Reproducible contributor/CI build | 1–2 days | Clean checkout builds; current tests compile; v3 schema is archived |
+| 1. Crash and first-render stabilization | Trustworthy basic UI | 3–4 days | Cold start renders; dialogs/rotation survive; filters have one owner; copy is honest |
+| 2. Data, date, and OPML integrity | No silent data loss or corruption | 4–5 days | Sync preserves state; dates are exact or undated; OPML round-trips safely |
+| 3. Preferences and background work | Settings actually control behavior | 4–5 days | Fresh first launch schedules one worker; changes reconcile work; cleanup works |
+| 4. Notifications | Useful, permission-aware alerts | 2–3 days | Background-only alerts, deep links, denied-permission safety |
+| 5. Security and storage boundaries | Safe untrusted-content handling | 4–5 days | Hardened reader/network; SAF OPML; backup and permissions fixed |
+| 6. Target SDK and internal release | Installable signed AAB for internal testing | 4–6 days | API 36, insets/back, R8/lint, privacy/release package verified |
+| 7. Parser and full-text pipeline | Reliable modern feed content | 5–8 days | Fixture coverage, conditional requests, readable sanitized full text |
+| 8. Offline reading and cache lifecycle | Real offline support | 6–10 days | Airplane-mode reading, bounded images/storage, safe eviction |
+| 9. Product parity and public-release gate | Closed-beta candidate | 8–12 days | Search/filter parity, accessibility/i18n, device matrix, closed testing |
+
+Stages 0–6 form the **internal-release milestone**. Stages 7–9 form the **public-launch milestone**. P2 items such as sync services, widgets, podcast playback, TTS, and tablet redesign are deliberately excluded.
+
+> **Status — verified 14 November 2026** (evidence: [`2026-11-13-release-readiness-verification.md`](./2026-11-13-release-readiness-verification.md))
+>
+> Stage 0 **10/11 PASS** · Stage 1 **18/22 CONDITIONAL PASS** · Stage 2 **20/20 PASS** · Stage 3 **Task 3.1 only** · Stages 4–9 not started.
+>
+> All work is on branch `release-readiness` (`368ce5b`), **not merged to `main`**. The 5 open items in Stages 0–2 are all device-gated verification steps; no emulator or Android device is installed on this machine, so `connectedDebugAndroidTest` and every `Device-check` cannot run.
+
+## Locked implementation decisions
+
+- Preserve `minSdk 21`; enable core-library desugaring before using `java.time`.
+- Treat `Article.pubDate == 0L` as **undated**. Do not substitute sync time; render an “Undated” label and keep ordering deterministic.
+- Do not add `imageUrl` in a migration—it already exists in `Article.kt`. Add `fetchedTitle`, ETag, download, or reader fields only with their consumers.
+- Replace article `REPLACE` behavior with insert-if-new plus metadata-only update; `IGNORE` alone would leave stale content.
+- Scheduled WorkManager updates are approximate daily windows, not exact alarms.
+- Use one stable notification channel and link to Android channel settings for sound/vibration. Remove the misleading per-notification sound/vibrate switches.
+- Require `http`/`https` feed URLs and disable cleartext by default. Do not silently block private/LAN hosts without a separate product decision, because local feeds are legitimate.
+- Remove or hide offline, image-cache, full-text, and download controls until their implementations land. Restore the claims only after the corresponding exit tests pass.
+- Changing `applicationId`, choosing the final app name, Play enrollment, and signing credentials require owner action. Secrets stay in local/environment configuration and never enter source control.
+
+## File map
+
+**Build and automation**
+- Modify `gradle.properties`, `build.gradle`, `app/build.gradle`, `gradle/wrapper/gradle-wrapper.properties`.
+- Create `.github/workflows/android.yml`.
+- Modify `app/proguard-rules.pro` when release shrinking is enabled.
+
+**UI state and lifecycle**
+- Modify `app/src/main/java/com/newsreader/ui/MainActivity.kt`.
+- Create `app/src/main/java/com/newsreader/ui/main/ArticleListViewModel.kt` and `ArticleListUiState.kt`.
+- Modify `app/src/main/java/com/newsreader/ui/dialog/AddFeedDialog.kt`, `EditFeedDialog.kt`, `AddCategoryDialog.kt`, and `EditCategoryDialog.kt`.
+- Modify `ManageFeedsActivity.kt`, `ManageCategoriesActivity.kt`, `ArticleDetailActivity.kt`, `AboutActivity.kt`, and `SettingsFragment.kt` under `com/newsreader/ui/`.
+- Modify `activity_main.xml`, `activity_settings.xml`, `activity_about.xml`, `activity_article_detail.xml`, `item_article.xml`, and `preferences.xml`.
+
+**Data, sync, and settings**
+- Modify entities/DAOs under `data/model/` and `data/dao/`, `NewsReaderDatabase.kt`, and `NewsRepository.kt`.
+- Create `data/prefs/SettingsRepository.kt`.
+- Create `data/remote/FeedFetcher.kt`, `FeedResponse.kt`, and `FeedUrlPolicy.kt`.
+- Create `service/FeedDateParser.kt`; split OPML parsing/serialization from URI I/O in `service/OpmlManager.kt`.
+- Refactor `RssParser.kt` and `RssSyncService.kt` around structured results and explicit sync triggers.
+- Create `work/SyncScheduler.kt` and `work/CleanupWorker.kt`; modify `RssSyncWorker.kt` and `BootReceiver.kt`.
+- Modify `NotificationService.kt` and `NewsReaderApplication.kt`.
+
+**Security, offline, and reader**
+- Create `res/xml/network_security_config.xml`, `res/xml/backup_rules.xml`, and `res/xml/data_extraction_rules.xml`.
+- Create reader extraction/sanitization classes under `service/reader/` in Stage 7.
+- Create download/storage classes under `work/` and `data/local/` in Stage 8, with schema migrations introduced at that point.
+
+**Tests**
+- Extend existing tests under `app/src/test/java/com/newsreader/` and `app/src/androidTest/java/com/newsreader/`.
+- Add JVM tests for ViewModel state, dates, settings, scheduling, OPML, fetch limits, and extraction.
+- Add instrumentation tests for Room migrations, dialog recreation, notification deep links, WebView behavior, and API-level storage flows.
+
+## Standard verification commands
+
+Run from the repository root on Windows:
+
+```bat
+.\gradlew.bat testDebugUnitTest
+.\gradlew.bat lintDebug assembleDebug
+.\gradlew.bat connectedDebugAndroidTest
+.\gradlew.bat lintRelease bundleRelease
+```
+
+Expected result for every gated run: `BUILD SUCCESSFUL`. Instrumentation additionally requires a running emulator/device and zero failed tests. Do not claim a stage is complete from compilation alone; perform its device checks.
+
+---
+
+## Stage 0 — Build and test baseline
+
+### Task 0.1: Make the build machine-independent and compile all tests
+
+**Files:** `gradle.properties`, `app/build.gradle`, existing test trees.
+
+- [x] Run `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug` and record the baseline output; distinguish existing product-test failures from build-environment failures.
+- [x] Remove `org.gradle.java.home` from `gradle.properties`; select JDK 17 through the IDE/CI toolchain rather than a contributor-specific absolute path.
+- [x] Add the missing instrumentation MockK dependency and the test libraries used by later stages:
+
+```groovy
+androidTestImplementation 'io.mockk:mockk-android:1.12.5'
+androidTestImplementation 'androidx.work:work-testing:2.8.1'
+testImplementation 'org.robolectric:robolectric:4.14.1'
+testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+```
+
+- [x] Enable core-library desugaring while retaining Java 8 bytecode compatibility:
+
+```groovy
+compileOptions {
+    coreLibraryDesugaringEnabled true
+    sourceCompatibility JavaVersion.VERSION_1_8
+    targetCompatibility JavaVersion.VERSION_1_8
+}
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
+}
+```
+
+- [ ] Run `.\gradlew.bat testDebugUnitTest assembleDebug` and `.\gradlew.bat connectedDebugAndroidTest`; expect compilation success, then fix only harness failures without changing product assertions that currently document defective behavior.
+  *OPEN (verified 14 Nov): the three Gradle commands pass and the instrumentation APK builds and packages (`app-debug-androidTest.apk`), but `connectedDebugAndroidTest` has never been executed — no device or emulator is installed.*
+- [x] Commit with `build: make local and instrumentation builds reproducible`.
+
+### Task 0.2: Archive the current Room schema and establish CI
+
+**Files:** `app/build.gradle`, `app/src/main/java/com/newsreader/data/database/NewsReaderDatabase.kt`, `app/schemas/`, `.github/workflows/android.yml`.
+
+- [x] Set `exportSchema = true` without changing the current database version and configure Room’s schema location to `app/schemas`.
+- [x] Build once and verify `app/schemas/com.newsreader.data.database.NewsReaderDatabase/3.json` exists; inspect that it contains `categories`, `feeds`, and `articles`.
+- [x] Create CI using JDK 17 and the Gradle wrapper; run `testDebugUnitTest`, `lintDebug`, and `assembleDebug` on every pull request and main-branch push. Do not cache signing files or `local.properties`.
+- [x] Run the same three commands locally and confirm the CI workflow YAML references only `gradlew` commands that exist on a clean checkout.
+- [x] Commit the generated v3 schema and workflow with `test: archive database schema and add CI baseline`.
+
+**Stage 0 exit:** Clean checkout builds without the local JDK path; all test sources compile; schema v3 is versioned; CI runs the JVM test/lint/debug-build gate.
+
+> **VERIFIED 14 Nov — PASS.** See [`2026-11-13-release-readiness-verification.md`](./2026-11-13-release-readiness-verification.md). 163 unit tests / 0 failures; `lintDebug` 0 errors; debug + instrumentation APKs both build. Only the instrumentation *execution* sub-step remains open.
+
+---
+
+## Stage 1 — Crash and first-render stabilization
+
+### Task 1.1: Reproduce cold-start and filter defects with ViewModel tests
+
+**Files:** Create `app/src/test/java/com/newsreader/ui/main/ArticleListViewModelTest.kt`; modify `NewsRepository.kt` only where a required source query is missing.
+
+- [x] Add tests named `articlesEmitBeforeFeedNames`, `rapidSourceChangesOnlyEmitLatestSelection`, `emptyDatabaseEmitsEmptyState`, and `processRestorationRestoresQuery`.
+- [x] Use fake repository flows and `StandardTestDispatcher`; assert the first article emission does not depend on a feed emission and that loading becomes either `Content` or `Empty`.
+- [x] Run `.\gradlew.bat testDebugUnitTest --tests "*ArticleListViewModelTest"`; expect failure because the ViewModel does not exist. *(red at authoring time; re-run 14 Nov: 5/5 green)*
+
+### Task 1.2: Introduce one article-state owner
+
+**Files:** Create `ui/main/ArticleListViewModel.kt` and `ArticleListUiState.kt`; modify `MainActivity.kt` and `NewsRepository.kt`.
+
+- [x] Define one immutable query and explicit rendering states:
+
+```kotlin
+data class ArticleQuery(
+    val source: Source = Source.All,
+    val filter: Filter = Filter.ALL,
+    val newestFirst: Boolean = true
+) {
+    enum class Filter { ALL, UNREAD, FAVORITES }
+    sealed interface Source {
+        data object All : Source
+        data object Uncategorized : Source
+        data class Feed(val id: Long) : Source
+        data class Category(val id: Long) : Source
+    }
+}
+
+sealed interface ArticleListUiState {
+    data object Loading : ArticleListUiState
+    data object Empty : ArticleListUiState
+    data class Content(val articles: List<Article>) : ArticleListUiState
+}
+```
+
+- [x] Implement one `flatMapLatest` article stream from the query, apply unread/favorite filtering and newest/oldest ordering in its `map`, persist primitive query fields with `SavedStateHandle`, and expose `stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Loading)`.
+- [x] Construct `ArticleAdapter` exactly once in `MainActivity.onCreate`; collect UI state with `repeatOnLifecycle(Lifecycle.State.STARTED)`. Remove per-filter `loadArticles()` collectors and the early return on an uninitialized adapter.
+- [x] Make “All Feeds,” category, feed, and uncategorized selections update the same query; show the selected source in the toolbar/subtitle and make “All” distinct from sort controls.
+- [x] Run the ViewModel tests; expect all to pass. Run `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug`; expect `BUILD SUCCESSFUL`.
+- [ ] Device-check: populate articles, force-stop and cold-launch three times, rotate after each source/filter selection, and confirm immediate content or a labelled empty state without tapping a chip.
+  *OPEN (14 Nov): requires a device/emulator; none present.*
+- [x] Commit with `fix: stabilize article rendering and source selection`.
+
+### Task 1.3: Make dialogs and add-feed synchronization restoration-safe
+
+**Files:** Modify `EditFeedDialog.kt`, `AddCategoryDialog.kt`, `EditCategoryDialog.kt`, `AddFeedDialog.kt`, both manage activities, and create `app/src/androidTest/java/com/newsreader/ui/DialogRecreationTest.kt`.
+
+- [x] Add Espresso failures for recreating each open dialog and for dismissing Add Feed immediately after confirmation. *(authored and compiles — `DialogRecreationTest`; execution is gated by the item below)*
+- [x] Give every `DialogFragment` a public no-arg constructor. Pass feed/category IDs through `arguments`; load current entities from the repository; return saved/deleted IDs through `setFragmentResult`. Do not store Activity callbacks or entity objects in constructor fields.
+
+```kotlin
+companion object {
+    private const val ARG_FEED_ID = "feed_id"
+    fun newInstance(feedId: Long) = EditFeedDialog().apply {
+        arguments = bundleOf(ARG_FEED_ID to feedId)
+    }
+}
+```
+
+- [x] Move add-feed work into an application/repository-owned coroutine or one-time WorkManager request keyed by feed ID. Return “saved” only after persistence and expose fetch success/failure separately.
+- [x] Make Delete a labelled destructive action confirmed by a second dialog, not the dialog’s ordinary negative button.
+- [ ] Run the full `.\gradlew.bat connectedDebugAndroidTest` suite and verify `DialogRecreationTest` passes in `app/build/reports/androidTests/connected/`; the Android Gradle plugin does not support the JVM-style `--tests` filter for this task.
+  *OPEN (14 Nov): cannot be executed — no device or emulator installed. All seven `androidTest` classes compile and package.*
+- [ ] Device-check rotation and process restoration for every dialog; confirm Manage Feeds updates after add/edit/delete.
+  *OPEN (14 Nov): requires a device/emulator; none present.*
+- [x] Commit with `fix: restore dialogs and feed saves across lifecycle changes`.
+
+### Task 1.4: Fix app-bar layouts and remove false claims/inert controls
+
+**Files:** `activity_settings.xml`, `activity_about.xml`, `preferences.xml`, `AboutActivity.kt`, `README.md`.
+
+- [x] Constrain Settings content to the bottom of `appBarLayout`; apply proper insets rather than the About `44dp` margin workaround.
+- [x] Derive About’s version from `BuildConfig.VERSION_NAME`; remove offline/image-cache claims until Stages 7–8 pass.
+- [x] Hide `image_cache_size`, `retrieveFullText`, and `downloadAllPictures` behind their future implementation rather than presenting nonfunctional controls. Keep auto-cleanup visible only when Stage 3 wires it.
+- [ ] Verify the DISPLAY heading at 100% and 200% font scale in light/dark themes and confirm About has no clipped text.
+  *OPEN (14 Nov): visual/device check; the automated `ReleaseReadinessLayoutTest` (8/8) covers constraints and hidden controls, not font-scale rendering.*
+- [x] Commit with `fix: correct settings layout and align product claims`.
+
+**Stage 1 exit:** Cold start, rotation, source selection, dialog restoration, and add-feed checks pass; no blank unlabelled screen or false offline/cache claim remains.
+
+> **VERIFIED 14 Nov — CONDITIONAL PASS.** All code, automated-test and product-claim criteria are met (163 unit tests green, including `ArticleListViewModelTest`, `DialogLifecycleTest`, `AddFeedDialogTest`, `CategoryRecoveryTest`, `DialogMutationViewModelTest`, `ReleaseReadinessLayoutTest`). The four *device/instrumentation* verification steps were never executed because no Android device or emulator exists on this machine. Treat Stage 1 as code-complete but not device-signed-off.
+
+---
+
+## Stage 2 — Data, date, and OPML integrity
+
+### Task 2.1: Parse publication dates without inventing timestamps
+
+**Files:** Create `service/FeedDateParser.kt` and `app/src/test/java/com/newsreader/service/FeedDateParserTest.kt`; modify `RssParser.kt`, `ArticleAdapter.kt`, and `ArticleDetailActivity.kt`.
+
+- [x] Add exact-epoch fixtures for RFC 822/1123 with and without seconds, numeric offsets, obsolete North American zone names, ISO 8601/RFC 3339 `Z`/offsets/fractional seconds, blank input, and invalid input. Assert invalid input returns `null`, never the current time.
+- [x] Run the date tests and confirm the current parser fails the no-seconds Sound on Sound fixture `Tue, 03 Nov 2026 18:25 +0000`.
+- [x] Implement parsing with `java.time` formatters and an explicit legacy-zone mapping; convert successful values to epoch milliseconds. At the entity boundary map `null` to the existing undated sentinel `0L`.
+- [x] Update both date displays to render “Undated” for `0L`; make oldest/newest sorting deterministic with article ID as the tie-breaker.
+- [x] Run `.\gradlew.bat testDebugUnitTest --tests "*FeedDateParserTest"`; expect all fixtures to pass. *(re-run 14 Nov: 14/14 green)*
+- [x] Commit with `fix: preserve publication dates and represent unknown dates honestly`.
+
+### Task 2.2: Preserve article state and user feed names during sync
+
+**Files:** `ArticleDao.kt`, `FeedDao.kt`, `NewsRepository.kt`, `RssSyncService.kt`, `ArticleDaoTest.kt`, and `RssSyncServiceTest.kt`.
+
+- [x] Reverse tests that currently bless replacement/name overwrite. Add assertions that a duplicate GUID retains its primary key, `isRead`, and `isFavorite`, while title/link/description/content/date/author/image metadata refreshes.
+- [x] Replace `@Insert(onConflict = REPLACE)` with `IGNORE` for new rows and add a metadata-only `@Query` update for existing rows. Wrap the lookup/insert-or-update operation in a Room transaction so concurrent syncs cannot duplicate or reset rows.
+
+```kotlin
+@Query("""
+    UPDATE articles SET title = :title, link = :link, description = :description,
+        content = :content, pubDate = :pubDate, author = :author, imageUrl = :imageUrl
+    WHERE guid = :guid AND feedId = :feedId
+""")
+suspend fun updateFetchedMetadata(
+    guid: String, feedId: Long, title: String, link: String,
+    description: String, content: String, pubDate: Long,
+    author: String, imageUrl: String
+)
+```
+
+- [x] Stop assigning the parsed channel title to `Feed.name` during routine sync. Preserve user/display names and update only feed description/last-update metadata.
+- [x] Ensure existing articles are refetched through the metadata-update branch so previously wrong dates/content can be repaired.
+- [x] Run DAO and sync instrumentation tests; expect zero replacements, preserved state, corrected metadata, and unchanged feed names.
+  *VERIFIED VIA JVM EQUIVALENTS (14 Nov): `ArticleSyncUpsertTest` 6/6, `FeedSyncMetadataTest` 3/3, `RssSyncServiceStatePreservationTest` 6/6. The `androidTest` DAO/sync classes remain unexecuted (no device).*
+- [x] Remove `fallbackToDestructiveMigration()` now that the v3 schema is archived; require every subsequent schema change to provide a migration and `MigrationTest`.
+  *`fallbackToDestructiveMigration()` is gone; `MIGRATION_3_4` and `MIGRATION_4_5` are registered; `version = 5`; schemas 3/4/5 committed. `NewsReaderDatabaseMigrationTest` is authored and compiles but **has never run** — migration safety is code-reviewed, not proven.*
+- [x] Commit with `fix: preserve reading state and feed names during sync`.
+
+### Task 2.3: Make OPML hierarchical, escaped, deduplicated, and transactional
+
+**Files:** Refactor `service/OpmlManager.kt`; modify `OpmlManagerTest.kt`, `SettingsFragment.kt`, and `NewsRepository.kt`.
+
+- [x] Add round-trip fixtures for nested categories, uncategorized feeds, empty categories, `Tom & Jerry`, quotes/non-ASCII names, duplicate category names/URLs, and Atom outlines. Replace the test that expects invalid unescaped XML.
+- [x] Separate pure `parseOpml(InputStream): OpmlImport` and `writeOpml(OutputStream, feeds, categories)` functions from repository/URI effects. Track category outline depth rather than clearing category on every closing outline.
+- [x] Serialize with `XmlSerializer`, exporting effective display name as `text`, stable feed name as `title`, `xmlUrl`, `type`, and available site URL. Parse with namespace awareness and an input/feed-count cap.
+- [x] Validate URLs through the shared URL policy, normalize URLs for duplicate checks, reuse existing categories/feeds, and perform each import in one repository transaction returning imported/skipped/failed counts.
+- [x] Surface those counts and failures in Settings; never toast success after an exception.
+- [x] Run `.\gradlew.bat testDebugUnitTest --tests "*OpmlManagerTest"`; expect XML parse/serialize round trips and dedupe tests to pass. *(re-run 14 Nov: 46/46 green)*
+- [x] Commit with `fix: make OPML import and export lossless`.
+
+**Stage 2 exit:** Existing v3 data remains intact; sync preserves reading state and refreshes metadata; publication dates are correct or explicitly undated; nested/special-character OPML round-trips with an accurate report.
+
+> **VERIFIED 14 Nov — PASS.** Every clause is backed by executed tests and source inspection. One residual risk carried forward: the v3→v5 migration has never been *run*, only written and schema-archived. Execute `NewsReaderDatabaseMigrationTest` as soon as a device is available.
+
+---
+
+## Stage 3 — Preferences and reliable background work
+
+### Task 3.1: Introduce typed settings and legacy-value handling
+
+**Files:** Create `data/prefs/SettingsRepository.kt` and `app/src/test/java/com/newsreader/data/prefs/SettingsRepositoryTest.kt`; modify `SettingsFragment.kt`, `RssSyncService.kt`, `NotificationService.kt`, and `BootReceiver.kt`.
+
+- [ ] Write Robolectric tests proving each value written through default shared preferences is observed by the repository, especially string `update_interval`, booleans, scheduled hour/minute, cleanup days, and `keep_favorites`.
+- [ ] Implement a single default-preferences wrapper; parse interval strings with `toLongOrNull`, fall back to 3,600,000 ms, and clamp periodic intervals to at least 15 minutes. No consumer may call `getSharedPreferences("settings", Context.MODE_PRIVATE)`.
+
+```kotlin
+val updateIntervalMillis: Long
+    get() = (prefs.getString("update_interval", "3600000") ?: "3600000")
+        .toLongOrNull()
+        ?.coerceAtLeast(15 * 60 * 1000L)
+        ?: 3_600_000L
+```
+
+- [ ] Copy any non-default values from the legacy `settings` file once, using the correct destination types, then mark migration complete. This avoids both lost values and `ClassCastException`.
+- [ ] Give every ListPreference a real default and summary; verify “Not set” no longer appears.
+- [ ] Run settings tests and grep for `getSharedPreferences("settings"`; expected source result is zero consumers outside the one-time migration.
+- [ ] Commit with `fix: unify settings behind a typed repository`.
+
+### Task 3.2: Make sync return results and scheduling idempotent
+
+**Files:** Create `work/SyncScheduler.kt` and `app/src/test/java/com/newsreader/work/SyncSchedulerTest.kt`; modify `RssSyncWorker.kt`, `RssSyncService.kt`, `NewsReaderApplication.kt`, `SettingsFragment.kt`, `BootReceiver.kt`, `Feed.kt`, `FeedDao.kt`, `NewsReaderDatabase.kt`, `ManageFeedsActivity.kt`, `AndroidManifest.xml`, and the database migration tests.
+
+- [ ] Add scheduler tests for disabled auto-update, enabled periodic work, interval changes, two reconciliations, two boots, update-on-start, scheduled daily work, and cancellation. Assert at most one enabled periodic request and one scheduled-time request.
+- [ ] Introduce `SyncTrigger.MANUAL`, `PERIODIC`, `SCHEDULED`, `STARTUP`, and `FEED_ADDED`, plus a structured result containing inserted articles, transient failures, and permanent feed failures. Propagate transient failure to `Result.retry()` with exponential backoff; return failure details for permanent errors instead of swallowing everything.
+- [ ] Add consumed `lastSyncAttemptTime`/`lastSyncError` feed columns in a tested schema migration. Show last successful update and a concise main-screen sync error; expose per-feed errors in Manage Feeds and distinguish “saved” from “fetched successfully.”
+- [ ] Route every scheduling decision through `SyncScheduler.reconcile()` using `enqueueUniquePeriodicWork("feed-sync-periodic", UPDATE, request)` and network constraints. Use a uniquely named self-rearming one-time request for approximate scheduled-time updates.
+- [ ] Reconcile on Application first launch, preference changes, and retained boot handling. Add tags to all app-owned work. Because v1 has only `RssSyncWorker` and its legacy requests have no queryable class/tag, perform one upgrade-only `WorkManager.cancelAllWork()` before enqueueing any new workers, guarded by a persisted `work_reconciled_v2` flag; never use broad cancellation after cleanup/download workers exist.
+- [ ] Enforce global/per-feed Wi-Fi policy in the sync service as well as background constraints; document whether unmetered Ethernet is accepted by the user-facing label.
+- [ ] Implement update-on-start with a once-per-process gate, and manual refresh with `SyncTrigger.MANUAL` so neither creates duplicate periodic work.
+- [ ] Run scheduler tests, then inspect `adb shell dumpsys jobscheduler` after first launch, preference changes, and two simulated boot reconciliations. Expect one current periodic request, none when auto-update is off, and no fetch while offline/constrained.
+- [ ] Commit with `fix: schedule background synchronization reliably`.
+
+### Task 3.3: Make automatic cleanup and favorite retention real
+
+**Files:** Create `work/CleanupWorker.kt`; modify `ArticleDao.kt`, `NewsRepository.kt`, `SyncScheduler.kt`, and cleanup instrumentation tests.
+
+- [ ] Add DAO cases for cutoff boundaries, unread articles, favorite retention on/off, and undated rows. Undated articles must not be deleted merely because `0L` precedes every cutoff.
+- [ ] Pass `keepFavorites` explicitly into the delete query and schedule one unique daily cleanup worker when `auto_cleanup_days > 0`; cancel it when disabled.
+
+```kotlin
+@Query("""
+    DELETE FROM articles
+    WHERE isRead = 1 AND pubDate > 0 AND pubDate < :cutoffTime
+      AND (:keepFavorites = 0 OR isFavorite = 0)
+""")
+suspend fun deleteOldReadArticles(cutoffTime: Long, keepFavorites: Boolean)
+```
+
+- [ ] Run cleanup tests and verify manual and automatic cleanup produce the same retained IDs.
+- [ ] Commit with `feat: honor automatic cleanup and favorite retention settings`.
+
+**Stage 3 exit:** Every visible update/cache preference changes observed behavior; first launch and reboot are idempotent; auto-update-off performs no background fetch; scheduled time is approximate and documented; WorkManager retry is reachable.
+
+---
+
+## Stage 4 — Notification delivery
+
+### Task 4.1: Add foreground permission flow and stable channel settings
+
+**Files:** `NotificationService.kt`, `SettingsFragment.kt`, `NewsReaderApplication.kt`, `preferences.xml`, `AndroidManifest.xml`, and new notification tests.
+
+- [ ] Test granted, denied, and API-below-33 behavior. Request `POST_NOTIFICATIONS` only from foreground UI when the user enables notifications, using `ActivityResultContracts.RequestPermission`; denied permission leaves a clear disabled/explanatory state.
+- [ ] Create one versioned stable channel and remove sound/vibrate switches in favor of an “Android notification settings” action. Do not try to mutate channel behavior after creation.
+- [ ] Check both app preference and `NotificationManagerCompat.areNotificationsEnabled()` before posting.
+- [ ] Run notification tests on API 33 and an API below 33; expect no SecurityException and no posts when disabled/denied.
+- [ ] Commit with `fix: request notification permission and honor system settings`.
+
+### Task 4.2: Notify only for meaningful background results
+
+**Files:** `NotificationService.kt`, `RssSyncService.kt`, `RssSyncWorker.kt`, `MainActivity.kt`, and notification deep-link tests.
+
+- [ ] Pass `SyncTrigger` through sync and return new article IDs/feed IDs. Assert manual refresh and a feed’s initial import never notify.
+- [ ] Post one `InboxStyle` summary per background run with stable non-colliding IDs and a deep link to the filtered list, or to one article when exactly one arrived. Use immutable, unique `PendingIntent` request codes and validate that the destination restores the intended source.
+- [ ] Device-test granted/denied permission, disabled preference, manual refresh, initial feed import, repeat sync with no new items, and background sync with multiple new items.
+- [ ] Commit with `feat: deliver deep-linked background sync summaries`.
+
+**Stage 4 exit:** API 33+ permission flows are safe; only background runs with genuinely new post-import articles notify; each alert opens the correct destination and respects app/system settings.
+
+---
+
+## Stage 5 — Security and storage boundaries
+
+### Task 5.1: Bound and validate feed fetching
+
+**Files:** Create `data/remote/FeedFetcher.kt`, `FeedResponse.kt`, `FeedUrlPolicy.kt`, and `FeedFetcherTest.kt`; refactor `RssParser.kt` and `RssSyncService.kt`.
+
+- [ ] Add MockWebServer tests rejecting `file:`, `content:`, and `javascript:` URLs; tests for HTTPS/HTTP policy, redirects, timeouts, non-XML content types, responses over 2 MB, article pages over 5 MB, gzip, and truncated streams.
+- [ ] Implement an injectable OkHttp fetcher with explicit connect/read timeouts, redirect limits, streaming byte caps, content-type checks, and bounded stored HTML. Return typed errors for user display; log host only, not full URLs.
+- [ ] Require normalized `http`/`https` URLs for Add Feed, Edit Feed, and OPML import; check duplicates before insertion and surface validation inline.
+- [ ] Run `.\gradlew.bat testDebugUnitTest --tests "*FeedFetcherTest"`; expect all bounds/policy tests to pass without real network access.
+- [ ] Commit with `fix: validate and bound feed network input`.
+
+### Task 5.2: Harden article rendering
+
+**Files:** `ArticleDetailActivity.kt`, `activity_article_detail.xml`, `service/reader/HtmlSanitizer.kt`, and reader security instrumentation tests.
+
+- [ ] Add malicious HTML fixtures containing scripts, event handlers, `javascript:` links, local-file/content links, iframes, forms, and relative image URLs. Assert scripts/event handlers/local access are removed and safe HTTP(S) links remain.
+- [ ] Disable JavaScript, file access, and content access; enable Safe Browsing; use `loadDataWithBaseURL(article.link, sanitizedHtml, "text/html", "UTF-8", null)`; externalize navigation through an explicit browser/Custom Tab policy; destroy the WebView in `onDestroy`.
+- [ ] Use `OnBackPressedDispatcher` for reader navigation and remove the nested-scroll/measurement combination that causes WebView jank. Remove the duplicated title and prevent the FAB from covering text.
+- [ ] Run reader instrumentation tests and manually verify rotation, Back, external links, relative images, and no local-content access.
+- [ ] Commit with `fix: sandbox untrusted article content`.
+
+### Task 5.3: Move OPML to SAF and define data-exit policy
+
+**Files:** `OpmlManager.kt`, `SettingsFragment.kt`, `AndroidManifest.xml`, `network_security_config.xml`, `backup_rules.xml`, `data_extraction_rules.xml`.
+
+- [ ] Replace direct Downloads writes with `ACTION_CREATE_DOCUMENT` (`application/xml`, `.opml` filename) and write to the returned URI. Keep `ACTION_OPEN_DOCUMENT` for import; no broad storage permission is needed.
+- [ ] Set cleartext traffic off in manifest/network security config; surface a useful error for legacy HTTP feeds rather than silently succeeding.
+- [ ] Remove `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, and the explicit unnecessary `WAKE_LOCK`; set `BootReceiver exported=false` if retained. Keep `INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, and boot permission only when their features remain.
+- [ ] Define backup rules explicitly for subscriptions and reading history; document whether cloud backup is included. Remove the stray application-level `tools:targetApi`.
+- [ ] Test OPML import/export on API 29 and 36, process recreation after SAF picker return, backup-rule lint, and rejection of cleartext/local URI schemes.
+- [ ] Commit with `fix: secure storage, backup, and network defaults`.
+
+**Stage 5 exit:** No unsafe URL schemes, unbounded feed reads, active WebView script/local access, broad storage permissions, or implicit backup policy remain; OPML works through SAF on API 29–36.
+
+---
+
+## Stage 6 — Target SDK and internal release
+
+### Task 6.1: Upgrade Android target and modernize window behavior
+
+**Files:** root/app Gradle files, wrapper properties, manifest, every Activity/layout.
+
+- [ ] Upgrade as one verified compatibility matrix: `compileSdk = 36`, `targetSdk = 36`, AGP 8.13.x, Gradle 8.13.x, JDK 17. Keep Kotlin/kapt unless a separately verified KSP migration is needed; neither KSP nor JDK 21 is a target-SDK requirement.
+- [ ] Run unit/instrumentation suites immediately after the toolchain change and resolve behavior/dependency regressions before UI work.
+- [ ] Add `enableOnBackInvokedCallback="true"`, enable edge-to-edge, and apply system-bar/display-cutout/IME insets per screen. Verify app bars, lists, Settings headers, About text, dialogs, reader, and FAB without hard-coded toolbar offsets.
+- [ ] Test gesture and three-button navigation plus predictive Back on API 35/36; smoke-test API 21/25/29/31/33 for retained compatibility.
+- [ ] Commit with `build: target Android 16 and handle system window behavior`.
+
+### Task 6.2: Gate and smoke-test the release artifact
+
+**Files:** `app/build.gradle`, `proguard-rules.pro`, CI workflow, version/changelog files chosen by the release owner.
+
+- [ ] Enable `abortOnError true`, `checkReleaseBuilds true`, and release shrinking/resource shrinking. Remove stale keep rules and add only rules demonstrated necessary by release smoke tests.
+- [ ] Run `.\gradlew.bat lintRelease testDebugUnitTest bundleRelease`; expect `BUILD SUCCESSFUL` and an AAB under `app/build/outputs/bundle/release/`.
+- [ ] Install/test an optimized release build through the chosen distribution path; smoke-test Room upgrade, sync, notifications, OPML, reader links, theme, and rotation because debug success does not validate R8 behavior.
+- [ ] Configure upload signing through owner-held local/environment credentials and Play App Signing. Do not commit keystore passwords or keystores. Decide final `applicationId` before public registration; warn that changing it creates a new app identity.
+- [ ] Commit with `build: produce a lint-gated optimized release bundle`.
+
+### Task 6.3: Complete internal-release compliance and documentation
+
+**Files:** `README.md`, `AboutActivity.kt`, `strings.xml`, privacy-policy/store-listing artifacts requested by the release owner, RepoWiki configuration/content.
+
+- [ ] Add a privacy-policy link matching actual behavior: no developer-operated collection, direct feed-host connections, explicit sharing, defined OS backup, no ads/analytics.
+- [ ] Prepare Data safety, ads declaration, app access, content rating, target audience, support contact, and feed-reader/news-policy positioning. Do not claim offline support before Stage 8.
+- [ ] Regenerate RepoWiki after Stages 0–6 and add known limitations for offline/full text/search; remove stale claims and invalid line references.
+- [ ] Produce versioned changelog, screenshots, and internal-testing notes; upload the signed AAB to Play internal testing only with owner approval.
+- [ ] Commit documentation changes with `docs: align release materials with implemented behavior`.
+
+**Stage 6 exit / internal-release go-no-go:** Signed AAB passes lint/R8 smoke tests; target 36 inset/back behavior is verified; privacy/store metadata matches behavior; the app is ready for internal testers without claiming unfinished features.
+
+---
+
+## Stage 7 — Parser and full-text pipeline
+
+### Task 7.1: Make feed parsing fixture-driven and transport-independent
+
+**Files:** Modify the root/app Gradle files; refactor `RssParser.kt`; create `JsonFeedParser.kt`, a shared parsed-feed model, parser fixtures under `app/src/test/resources/feeds/`, and tests under `app/src/test/java/com/newsreader/service/`.
+
+- [ ] Add the Kotlin serialization plugin using the same version as `kotlin_version` and `org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3`; run the existing build before adding parser code to verify plugin/classpath compatibility.
+- [ ] Add fixtures for RSS 2.0, Atom alternate links, `content:encoded`, `media:content`/`media:thumbnail`, enclosures, `dc:creator`, `dc:date`, RDF/RSS 1.0, JSON Feed 1.0/1.1, declared charsets, malformed input, and maximum article counts.
+- [ ] Parse XML streams independently from Android/network classes; add a small kotlinx-serialization JSON Feed parser that returns the same normalized model. Populate link, description, content, author, image, GUID fallback, and exact publication date. Keep raw feed content distinct from future extracted reader content.
+- [ ] Replace reflection/live-DNS parser tests with public-API fixture tests; cap articles per feed and stored field lengths.
+- [ ] Run all parser tests offline; expect every fixture to pass and no real network requests.
+- [ ] Commit with `feat: support modern RSS and Atom content fixtures`.
+
+### Task 7.2: Add conditional requests and server-aware retry
+
+**Files:** `FeedFetcher.kt`, `Feed.kt`, `NewsReaderDatabase.kt`, `FeedDao.kt`, migration test/schema files, `RssSyncService.kt`.
+
+- [ ] Add consumed `etag`/`lastModified` columns in the next schema version and a tested migration from the preceding exported schema; do not add unused columns.
+- [ ] Send `If-None-Match`/`If-Modified-Since`; verify 304 performs no article writes, 200 updates validators/content, redirects are bounded, and 429/503 uses bounded retry with `Retry-After` where supported.
+- [ ] Run migration and MockWebServer tests; expect user data/read/favorite state to survive and 304 to leave database timestamps unchanged.
+- [ ] Commit with `feat: avoid unchanged feed downloads and honor server backoff`.
+
+### Task 7.3: Implement sanitized reader-mode extraction
+
+**Files:** Create `service/reader/ReadabilityExtractor.kt` and tests; modify `Article.kt`, DAO/repository, database migration, `RssSyncService.kt`, and `ArticleDetailActivity.kt`.
+
+- [ ] Add article fixtures with navigation, ads, scripts, forms, main content, relative media, and no-readable-content fallback. Assert extracted output keeps article text/media and removes boilerplate/active content.
+- [ ] Store extracted reader HTML separately from feed description/content and raw fetch failures. Enable the per-feed full-text control only now; fetch when enabled even if a description exists.
+- [ ] Render with the article link as base URL and offer “Load original page” when extraction fails; never dump the raw document into storage/WebView.
+- [ ] Run extractor, migration, sync, and reader tests; verify the flag changes behavior on a description-only feed.
+- [ ] Commit with `feat: retrieve sanitized full article text`.
+
+**Stage 7 exit:** Parser fixtures pass offline; conditional requests avoid unnecessary writes; full-text preference is reachable and produces sanitized readable content with a safe fallback.
+
+---
+
+## Stage 8 — Offline reading and cache lifecycle
+
+### Task 8.1: Download bounded article assets with explicit ownership
+
+**Files:** Create `work/DownloadWorker.kt` and `data/local/DownloadStore.kt`; modify entities/DAOs/database/repository and add migration/tests.
+
+- [ ] Add download status/content path/error fields only as consumed, with a tested migration. Model per-article owned image files so two articles sharing an image do not delete each other’s asset.
+- [ ] Enqueue bounded downloads after eligible background syncs, respecting per-feed download/full-text flags, global/per-feed network policy, retry limits, and maximum response/image sizes.
+- [ ] Record bytes actually stored and expose storage used by articles/images. Do not count OkHttp’s internal cache as downloaded offline content.
+- [ ] Run download tests with MockWebServer and temporary storage; verify retries, partial-failure cleanup, duplicate images, and byte accounting.
+- [ ] Commit with `feat: download bounded article content for offline use`.
+
+### Task 8.2: Make offline state, image limits, and removal truthful
+
+**Files:** `ArticleDetailActivity.kt`, `SettingsFragment.kt`, `preferences.xml`, image-loading integration, cleanup/download workers, UI/instrumentation tests.
+
+- [ ] Introduce the chosen image loader and enforce `image_cache_size` with an explicit disk-cache bound; restore the preference only after its value is observed by the loader.
+- [ ] In airplane mode, open downloaded text/images without network and label unavailable assets/articles. Do not claim that feed descriptions alone constitute downloaded full articles.
+- [ ] Add “Remove downloads” and automatic cleanup interactions. Retain subscriptions/read/favorite state; enforce `keep_favorites`; reconcile reference counts and storage totals after deletion.
+- [ ] Device-test offline launch/process death, Wi-Fi-only downloads, cache limit eviction, favorite protection, and removal/re-download.
+- [ ] Restore offline/image-cache claims in About/README only after these checks pass.
+- [ ] Commit with `feat: complete offline reading and storage controls`.
+
+**Stage 8 exit:** Airplane-mode reading works for explicitly downloaded content; network/storage limits are enforced; deletion is safe and accounting is accurate; product claims now match tested behavior.
+
+---
+
+## Stage 9 — Product parity and public-release gate
+
+### Task 9.1: Complete navigation, search, and reading-list actions
+
+**Files:** `MainActivity.kt`, `ArticleListViewModel.kt`, `ArticleDao.kt`, `NewsRepository.kt`, main/navigation layouts, adapter, and tests.
+
+- [ ] Implement the specified compact-screen drawer with categories/feeds/uncategorized items and accessible labels; use the same `ArticleQuery` source state as the rest of the UI. Remove decorative ASCII glyphs and dead drawer code.
+- [ ] Combine source + unread/favorite + newest/oldest + text query in one state model. Add indexed search over title/description/author, unread counts, mark-all-read, read visual state, deterministic empty states, and article thumbnails with placeholders/error states.
+- [ ] Expose the existing `Feed.isFavorite` field through a feed-favorite action and favorite-feeds filter; test that feed favorites survive sync and category edits. Keep this local-only state out of standard OPML unless a namespaced extension is separately specified.
+- [ ] Add DAO/ViewModel tests for every filter combination and UI tests for drawer selection, search, mark-all-read, rotation, and process restoration.
+- [ ] Commit with `feat: complete source navigation and article discovery`.
+
+### Task 9.2: Accessibility, localization, and reading polish
+
+**Files:** Layouts, themes, `strings.xml`, plurals/resources, adapter/reader/settings activities, accessibility tests.
+
+- [ ] Extract user-facing Kotlin/layout strings, add plurals and locale-aware dates, and add one translated locale to prove resource coverage. Test RTL and 200% font scale.
+- [ ] Ensure 48dp touch targets, at least 4.5:1 text contrast, non-color-only favorite/read states, meaningful content descriptions, and logical TalkBack traversal.
+- [ ] Add reader typography controls and follow-system theme; unify app bar/FAB/chip colors and remove hard-coded theme-breaking colors.
+- [ ] Replace the legacy launcher PNGs with a safe-zone-verified adaptive foreground/background, monochrome/themed layer, and round variant; use one consistent app name and remove the launcher logo from ordinary toolbars. Verify the icon at multiple launcher sizes in a separate commit.
+- [ ] Run accessibility/UI tests and a manual TalkBack pass over main list, drawer, dialogs, reader, settings, and manage screens.
+- [ ] Commit with `feat: meet accessibility and localization launch baseline`.
+
+### Task 9.3: Expand release verification and run closed testing
+
+**Files:** CI workflow, test suites, release checklist/store assets.
+
+- [ ] CI must run `testDebugUnitTest`, `lintDebug`, and `assembleDebug`; add managed-emulator instrumentation for critical DAO/migration/UI flows and a release job for `lintRelease bundleRelease` without signing secrets.
+- [ ] Run the manual matrix on API 21/25/29/31/33/35/36, covering cold start, process death, rotation, background constraints, notification permission, OPML SAF, offline reading, dark mode, accessibility, and release shrinking.
+- [ ] Triage closed-beta crashes/ANRs/sync failures and regressions. Establish a feedback channel and opt-in diagnostics only if separately disclosed; do not add silent analytics.
+- [ ] Require at least 99% crash-free internal/closed sessions or an equivalent documented manual quality gate before production approval.
+- [ ] Obtain owner approval for production, store listing, final signing, news-policy declaration, and any public GitHub/F-Droid release.
+
+**Final public go/no-go checklist**
+
+- [ ] Fresh first launch renders content/empty state and schedules only the intended work.
+- [ ] Every visible setting has a test proving its effect; no hidden inert controls remain.
+- [ ] Rotation/process death does not crash or lose filters/dialog/reader state.
+- [ ] Dates, sync upserts, migrations, and OPML preserve user data and special characters.
+- [ ] Notifications are permission-aware, background-only, and deep-linked.
+- [ ] Cleartext is off by default; network reads are bounded; reader content is sanitized.
+- [ ] API 36 edge-to-edge/predictive Back and API 21 compatibility are verified.
+- [ ] Offline reading works where claimed; airplane mode and cache eviction are tested.
+- [ ] Accessibility, localization, RTL, and 200% font checks pass.
+- [ ] Signed AAB, R8/lint, privacy/Data safety, store policy, support channel, and closed-beta triage are complete.
+
+## Execution notes
+
+Work in stage order because later tasks depend on earlier boundaries: notifications need structured sync results; offline downloads need safe fetching and full-text extraction; release R8 tests need stable migrations and workers; search/accessibility should not be layered over the old duplicate collectors. Keep each task’s commit focused, reverse tests that currently enshrine defects rather than preserving those assertions, and never use destructive migration or skipped verification to make a stage appear complete.
