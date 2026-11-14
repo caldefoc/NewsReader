@@ -29,11 +29,11 @@ Stages 0–6 form the **internal-release milestone**. Stages 7–9 form the **pu
 
 > **Status — verified 14 November 2026** (evidence: [`2026-11-13-release-readiness-verification.md`](./2026-11-13-release-readiness-verification.md))
 >
-> Stage 0 **10/11 PASS** · Stage 1 **18/22 CONDITIONAL PASS** · Stage 2 **20/20 PASS** · Stage 3 **Task 3.1 only** · Stages 4–9 not started.
+> Stage 0 **10/11 PASS** · Stage 1 **20/22** · Stage 2 **20/20 PASS** · Stage 3 **Task 3.1 only** · Stages 4–9 not started.
 >
 > **Device update (14 Nov):** a Redmi Note 10S (API 33) was attached and instrumentation was run directly via `am instrument`. Migration 2/2 and DAO 47/47 **pass on device**, which upgrades Stage 2's weakest claim to proven. Two real defects were found (`RssParser` description mis-routing; `RssSyncServiceTest` never initializes), and Espresso remains blocked pending MIUI's *USB debugging (security settings)* toggle. Details in §7 of the verification report.
 >
-> All work is on branch `release-readiness` (`368ce5b`), **not merged to `main`**. The 5 open items in Stages 0–2 are all device-gated verification steps; no emulator is installed, so the manual `Device-check` items and the Espresso `DialogRecreationTest` still need either the MIUI *USB debugging (security settings)* toggle on the attached phone or a provisioned emulator.
+> All work is on branch `release-readiness` (`368ce5b`), **not merged to `main`**. Two device-gated items remain open in Stages 0–2 and both need the same thing: enabling **Settings → Developer options → USB debugging (security settings)** on the attached Redmi, which is required before `DialogRecreationTest` (Espresso) can bring an Activity to the foreground. Manual cold-start, rotation, source/filter selection and font-scale checks were all completed on the device; see verification report §7–§8.
 
 ## Locked implementation decisions
 
@@ -187,8 +187,8 @@ sealed interface ArticleListUiState {
 - [x] Construct `ArticleAdapter` exactly once in `MainActivity.onCreate`; collect UI state with `repeatOnLifecycle(Lifecycle.State.STARTED)`. Remove per-filter `loadArticles()` collectors and the early return on an uninitialized adapter.
 - [x] Make “All Feeds,” category, feed, and uncategorized selections update the same query; show the selected source in the toolbar/subtitle and make “All” distinct from sort controls.
 - [x] Run the ViewModel tests; expect all to pass. Run `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug`; expect `BUILD SUCCESSFUL`.
-- [ ] Device-check: populate articles, force-stop and cold-launch three times, rotate after each source/filter selection, and confirm immediate content or a labelled empty state without tapping a chip.
-  *OPEN (14 Nov): requires a device/emulator; none present.*
+- [x] Device-check: populate articles, force-stop and cold-launch three times, rotate after each source/filter selection, and confirm immediate content or a labelled empty state without tapping a chip.
+  *DONE on device 14 Nov (Redmi Note 10S, API 33). Empty DB: 3/3 cold launches rendered chrome plus the labelled “No articles available” state, no chip tap needed. Populated DB (one real BBC feed added through the Add Feed dialog, 6 articles): `TotalTime` 1151/1033/1001 ms and article titles present in every cold launch. With source = BBC, filter = Unread and sort = Oldest selected, rotation to landscape kept `checked=true` on Unread and Oldest, kept the “BBC” toolbar subtitle, and kept rendering content. Test feed deleted afterwards; device settings restored.*
 - [x] Commit with `fix: stabilize article rendering and source selection`.
 
 ### Task 1.3: Make dialogs and add-feed synchronization restoration-safe
@@ -212,7 +212,7 @@ companion object {
 - [ ] Run the full `.\gradlew.bat connectedDebugAndroidTest` suite and verify `DialogRecreationTest` passes in `app/build/reports/androidTests/connected/`; the Android Gradle plugin does not support the JVM-style `--tests` filter for this task.
   *OPEN (device run 14 Nov): `DialogRecreationTest` hangs — no Activity reaches the foreground on this MIUI handset (`mCurrentFocus` stays `com.miui.home`). Needs **USB debugging (security settings)** enabled on the phone. Two other instrumentation defects surfaced instead: see verification report §7.*
 - [ ] Device-check rotation and process restoration for every dialog; confirm Manage Feeds updates after add/edit/delete.
-  *OPEN (14 Nov): requires a device/emulator; none present.*
+  *PARTLY DONE on device 14 Nov: “Manage Feeds updates after add/delete” is proven — the BBC feed appeared in the list after a successful add and disappeared after delete, with a dedicated “Delete Feed / Are you sure you want to delete this feed?” confirmation carrying its own DELETE button (Task 1.3’s labelled-destructive requirement verified). Rotation and process restoration for every dialog is **not** proven; that is `DialogRecreationTest`, still blocked by MIUI (constraint C).*
 - [x] Commit with `fix: restore dialogs and feed saves across lifecycle changes`.
 
 ### Task 1.4: Fix app-bar layouts and remove false claims/inert controls
@@ -222,13 +222,13 @@ companion object {
 - [x] Constrain Settings content to the bottom of `appBarLayout`; apply proper insets rather than the About `44dp` margin workaround.
 - [x] Derive About’s version from `BuildConfig.VERSION_NAME`; remove offline/image-cache claims until Stages 7–8 pass.
 - [x] Hide `image_cache_size`, `retrieveFullText`, and `downloadAllPictures` behind their future implementation rather than presenting nonfunctional controls. Keep auto-cleanup visible only when Stage 3 wires it.
-- [ ] Verify the DISPLAY heading at 100% and 200% font scale in light/dark themes and confirm About has no clipped text.
-  *OPEN (14 Nov): visual/device check; the automated `ReleaseReadinessLayoutTest` (8/8) covers constraints and hidden controls, not font-scale rendering.*
+- [x] Verify the DISPLAY heading at 100% and 200% font scale in light/dark themes and confirm About has no clipped text.
+  *DONE on device 14 Nov via `font_scale` 1.0/2.0 and the app’s own Dark Mode switch. `DISPLAY` heading bounds start at y=250 with the toolbar bottom at y=247 — content sits below the app bar, not under it, at both scales. About at 200%: `ScrollView` top (247) equals toolbar bottom (247), and after scrolling to the bottom the full body including “© 2026 CaldeFoc” is reachable and unclipped (the title line is clipped only by the scroll viewport edge, which is correct behaviour). At 200% the CACHE and FEEDS sections show no `auto_cleanup_days` or `image_cache_size` rows — the hidden preferences are confirmed hidden on real UI.*
 - [x] Commit with `fix: correct settings layout and align product claims`.
 
 **Stage 1 exit:** Cold start, rotation, source selection, dialog restoration, and add-feed checks pass; no blank unlabelled screen or false offline/cache claim remains.
 
-> **VERIFIED 14 Nov — CONDITIONAL PASS.** All code, automated-test and product-claim criteria are met (163 unit tests green, including `ArticleListViewModelTest`, `DialogLifecycleTest`, `AddFeedDialogTest`, `CategoryRecoveryTest`, `DialogMutationViewModelTest`, `ReleaseReadinessLayoutTest`). The four *device/instrumentation* verification steps were never executed because no Android device or emulator exists on this machine. Treat Stage 1 as code-complete but not device-signed-off.
+> **VERIFIED 14 Nov — PASS on code and manual device checks; 2 items open.** All code, automated-test and product-claim criteria are met (163 unit tests green, including `ArticleListViewModelTest`, `DialogLifecycleTest`, `AddFeedDialogTest`, `CategoryRecoveryTest`, `DialogMutationViewModelTest`, `ReleaseReadinessLayoutTest`). The Task 1.2 cold-start/rotation device-check and the Task 1.4 font-scale/theme check were subsequently **executed on a Redmi Note 10S and passed**. Still open: `DialogRecreationTest` (Espresso, blocked by MIUI) and its associated per-dialog rotation check. Device testing also surfaced a new inert control — **“Keep Favorites” is shown in Settings but no code reads it** (verification report §8, defect D) — which belongs to this stage’s “no nonfunctional controls” goal and to Stage 3 Task 3.3.
 
 ---
 

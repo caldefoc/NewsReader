@@ -15,14 +15,19 @@ assumed from commit messages. Each verdict names the evidence behind it.
 
 | Stage | Items | Verified complete | Still open | Exit gate |
 |---|---:|---:|---:|---|
-| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** |
-| 1 — Crash and first-render stabilization | 22 | 18 | 4 | **CONDITIONAL PASS** |
-| 2 — Data, date, and OPML integrity | 20 | 20 | 0 | **PASS** |
-| **Total** | **53** | **48** | **5** | |
+| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** (instrumentation executed, not green — §7) |
+| 1 — Crash and first-render stabilization | 22 | 20 | 2 | **PASS on code + manual device checks** (§8) |
+| 2 — Data, date, and OPML integrity | 20 | 20 | 0 | **PASS**, migration proven on device (§7) |
+| **Total** | **53** | **50** | **3** | |
 
-The five open items are **all device-dependent** (cold-start/rotation checks and
-`connectedDebugAndroidTest`). They are not unfinished code — they are *unexecuted verification*.
-No product defect was found behind any of them.
+The table above is the state **after** the device work in §7–§8; the first pass on the same day left
+5 items open because no device had been attached yet.
+
+The 3 remaining items are *unexecuted verification*, not unfinished code: Stage 0's instrumentation
+suite cannot go green until defects A and B are fixed, and Stage 1's `DialogRecreationTest` plus its
+per-dialog rotation check need MIUI's *USB debugging (security settings)* toggle. Unlike the first
+pass, **device execution did find real product defects** — A (`RssParser` content mis-routing),
+B (`RssSyncServiceTest` never runs) and D (inert “Keep Favorites” switch).
 
 Nothing from Stages 0–2 has been merged to `main`. `main` still sits at `55ca6ae`
 (Room v3, `fallbackToDestructiveMigration()`, no ViewModel, no CI).
@@ -368,4 +373,77 @@ Stages 0 and 1 each gained a **real open defect** (A and B) that must be fixed b
 2. Change `RssSyncServiceTest.syncFeedHandlesParserException` to return `void` (or annotate it for
    coroutines) so the class executes at all.
 3. Enable **USB debugging (security settings)** on the Redmi, then re-run
-   `DialogRecreationTest` to close Stage 1's last item.
+   `DialogRecreationTest` to close Stage 1's two remaining items.
+
+---
+
+## 8. Manual device verification (added 14 Nov, same session)
+
+Because plain `am start` **does** bring Activities to the foreground (only Espresso's
+`ActivityScenario` was blocked), the manual `Device-check` items were executable over adb with
+`uiautomator dump` for geometry and `screencap` for visual confirmation.
+
+### Task 1.2 — cold start, rotation, source/filter selection
+
+| Scenario | Result |
+|---|---|
+| Empty DB, force-stop + cold launch ×3 | **3/3** rendered the toolbar, both chip rows and the labelled `No articles available` state with no chip tap |
+| Populated DB (real BBC feed, 6 articles), cold launch ×3 | **3/3** rendered article titles; `am start -W` `TotalTime` = **1151 / 1033 / 1001 ms** |
+| source = BBC, filter = Unread, sort = Oldest, then rotate to landscape | `Unread checked=true`, `Oldest checked=true`, `BBC` subtitle and content all survived the configuration change |
+
+The feed was added through the app's own Add Feed dialog against `https://feeds.bbci.co.uk/news/rss.xml`
+(real network, 64 ms RTT), so this exercised the genuine fetch-and-render path rather than seeded data.
+The test feed was deleted afterwards; the pre-existing `https://example.com/original.xml` feed was left
+untouched. All modified system settings were restored (`font_scale 1.0`, `user_rotation 0`,
+`uimode_night` deleted, app Dark Mode switched back off).
+
+**Defect #11 (blank first render) is therefore confirmed fixed on real hardware, with content.**
+
+### Task 1.4 — font scale and theme matrix
+
+Measured geometry, not impressions:
+
+| Check | Measurement | Verdict |
+|---|---|---|
+| `DISPLAY` heading @100 %, light/dark | heading bounds start **y=250**; toolbar bottom **y=247** | PASS — below the app bar |
+| `DISPLAY` heading @200 %, light/dark | same, 250 vs 247 | PASS |
+| About @200 % | `ScrollView` top **247** = toolbar bottom **247**; `aboutText` scrolls fully | PASS |
+| About @200 %, scrolled to end | `© 2026 CaldeFoc` fully visible, no clipped line | PASS |
+| Hidden preferences @200 % | no `auto_cleanup_days` / `image_cache_size` rows anywhere in the scrolled tree | PASS |
+
+An initial reading of the About title as “overlapping the app bar” was **wrong**: the clipping is the
+scroll viewport cutting a partially scrolled-out line, and the bounds prove the container starts exactly
+at the toolbar's bottom edge.
+
+### Defect D — “Keep Favorites” is an inert control
+
+`preferences.xml:91-92` declares `app:key="keep_favorites"` with the summary “Never delete favorited
+articles”, and it is **visible** in Settings at every scale. `SettingsRepository.kt:40` exposes
+`keepFavorites`, but nothing consumes it:
+
+- `ArticleDao.kt:114` hard-codes the predicate — `DELETE FROM articles WHERE isRead = 1 AND isFavorite = 0 …`
+- `SettingsFragment.cleanCache()` (line 181-191) reads only `cacheKeepDays` and passes a bare cutoff time.
+
+The stored value therefore has no effect: the behaviour is permanently “keep favorites” and the switch
+cannot turn it off. This is the same class of defect Task 1.4 exists to eliminate (“presenting
+nonfunctional controls”), and it is exactly the parameter Stage 3 Task 3.3 was going to add. Note the
+keys use `app:key`, not `android:key` — a grep for `android:key` finds nothing and can wrongly suggest
+the preference does not exist.
+
+### Observation — Add Feed validation is easy to mistake for a dead button
+
+`AddFeedDialog.feedFromControls()` (`:150-158`) requires the field labelled **“Feed Name (from RSS)”**
+to be non-empty and, on failure, only shows a short Toast. Because the dialog deliberately keeps its
+positive button across attempts (`setPositiveButton("Add", null)` plus a re-attached listener in
+`onStart()`, `:69` and `:79-82`), an invalid submission leaves the dialog open with no persistent error.
+A first automation pass read exactly that: ADD appeared to do nothing while CANCEL worked. It was
+**not** an app defect — the name field was empty — but the design is fragile for users too, and the
+label contradicts the requirement, since the plan says the name is derived from the feed.
+
+### Updated remaining blockers
+
+| Item | Blocker |
+|---|---|
+| `DialogRecreationTest` + per-dialog rotation check | needs MIUI *USB debugging (security settings)* enabled by hand |
+| Stage 0 instrumentation green | needs defects A and B fixed |
+| Device-farm / API-matrix work | still needs a provisioned emulator; none exists |
