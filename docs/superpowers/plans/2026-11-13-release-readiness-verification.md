@@ -2,6 +2,7 @@
 
 **Verified:** 14 November 2026, 13:35–14:05 (local)
 **Follow-up:** 14 November 2026, 15:00–16:15 — defects A, B and D fixed, defect E found and fixed, instrumentation re-run on device (§9)
+**Follow-up 2:** 14 November 2026, 16:15–18:40 — Espresso unblocked, defect G found and fixed, "defect F" withdrawn (§10)
 **Target:** branch `release-readiness`, commit `368ce5b` (clean worktree, 19 commits ahead of `main`)
 **Workspace:** `d:\programming\AndroidStudioProjects\NewsReader\.worktrees\release-readiness`
 **Plan:** [`2026-11-13-release-readiness.md`](./2026-11-13-release-readiness.md)
@@ -16,8 +17,8 @@ assumed from commit messages. Each verdict names the evidence behind it.
 
 | Stage | Items | Verified complete | Still open | Exit gate |
 |---|---:|---:|---:|---|
-| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** — suite green on device (75/75, §9.3); Gradle's own reporter is broken (§9.5) |
-| 1 — Crash and first-render stabilization | 22 | 20 | 2 | **PASS on code + manual device checks** (§8); `DialogRecreationTest` still blocked (§9.4) |
+| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** — suite green on device (79/79, §10.6); Gradle's own reporter is broken (§9.5) |
+| 1 — Crash and first-render stabilization | 22 | 20 | 2 | **PASS on code + manual device checks** (§8); `DialogRecreationTest` now executes and passes 4/4 (§10) |
 | 2 — Data, date, and OPML integrity | 20 | 20 | 0 | **PASS**, migration proven on device (§7) |
 | **Total** | **53** | **50** | **3** | |
 
@@ -26,13 +27,16 @@ The table above is the state **after** the device work in §7–§8; the first p
 
 The 3 remaining items are *unexecuted verification*, not unfinished code. Defects A, B and D have
 since been **fixed and re-verified on the device** (§9.1, §9.3), and doing so surfaced a fourth and
-more serious one — a feed URL returning 404 killed the app process (defect E, §9.2), also fixed.
+more serious one — a feed URL returning 404 killed the app process (defect E, §9.2), also fixed, plus
+a fifth lost-dialog selection (defect G, §10.4).
 
-The counts are deliberately unchanged. One Espresso class and its per-dialog rotation check are the
-only thing still open, and their blocker is now named precisely: MIUI refuses the instrumentation's
-Activity start outright (§9.4). Separately, the plan's literal `connectedDebugAndroidTest` gate
-cannot be closed on this hardware at all, because AGP 8.1.4's test reporter crashes before emitting
-a result (§9.5) — the suite therefore runs, and is green, through `am instrument` instead.
+The counts are deliberately unchanged, and the reason is worth stating exactly. `DialogRecreationTest`
+no longer has any blocker — it executes and passes (§10.6) — so the two Stage 1 items are open for
+mundane reasons rather than mysterious ones: one names the `connectedDebugAndroidTest` report as its
+deliverable, and AGP 8.1.4's reporter crashes before writing one (§9.5); the other is a manual
+per-dialog rotation and post-save check that has not been performed. The plan's literal
+`connectedDebugAndroidTest` gate cannot be closed on this hardware, so the suite runs, and is green,
+through `am instrument` instead.
 
 Nothing from Stages 0–2 has been merged to `main`. `main` still sits at `55ca6ae`
 (Room v3, `fallbackToDestructiveMigration()`, no ViewModel, no CI).
@@ -513,7 +517,7 @@ batch-continuation assertion.
 | `NewsReaderDatabaseMigrationTest` | **OK (2)** | |
 | `CategoryDaoTest` | **OK (11)** | |
 | `FeedDaoTest` | **OK (16)** | |
-| `DialogRecreationTest` | *not executed* | §9.4 |
+| `DialogRecreationTest` | *not executed* | §9.4; superseded — it now executes and passes 4/4 (§10.6) |
 
 **75 of 75 executable instrumentation tests pass.** JVM suite: **168 tests, 0 failures** (was 163).
 `lintDebug`: **0 errors**; the same 3 warnings as before (`GradleDependency` ×2, `SetTextI18n` ×1).
@@ -538,11 +542,15 @@ never arrives; `am instrument` prints the class name and then nothing at all. Ru
 screen was `mWakefulness=Awake` with `isKeyguardShowing=false`, and the foreground belonged to other
 apps (`io.github.nanomuse.app`, then `com.twitter.android`) — the phone was in active use.
 
-The missing grant is the per-app MIUI permission **Display pop-up windows while running in the
-background** (Settings → Apps → Manage apps → News Reader → Other permissions). It is not reachable
-over adb: `appops set com.newsreader SYSTEM_ALERT_WINDOW allow` is silently discarded and `appops get`
-keeps reporting `default`. Trying to make the process visible first (`am start MainActivity`, then
-`am instrument`) was inconclusive for the reason above.
+The missing grant was identified here as the per-app MIUI permission **Display pop-up windows while
+running in the background**, and this paragraph's claim about it was **wrong in two ways**, corrected
+in §10.2: the op *is* reachable over adb (by numeric code, not by name), and it was only half the
+story — the other half, system animations left enabled, is what made the failures persist even after
+the grant. §9.4's ruled-out list (screen awake, no keyguard, other apps in the foreground) stands.
+
+One further correction: §9.4 attributed the foreground apps to MIUI relaunching them. The user
+confirmed those launches were manual. That explanation is withdrawn; the denials reproduced on an
+otherwise quiet device (§10.2).
 
 ### 9.5 `connectedDebugAndroidTest` cannot be the reporter on this device
 
@@ -560,3 +568,152 @@ The emitted XML is `tests="0" failures="0"`, i.e. no result at all rather than a
 a harness defect, not product behaviour, so the honest reading is: the *suite* is green (§9.3) and the
 *Gradle task* is unusable on this hardware. Stage 0's item stays unticked because it names that
 task and its report as the deliverable.
+
+---
+
+## 10. Espresso unblocked, one new defect, and one defect I invented (14 Nov, 16:15–18:40)
+
+`DialogRecreationTest` now runs and passes. Getting there required two independent fixes, and along
+the way I recorded a defect that turned out not to exist. Both halves of that are recorded here,
+because the false one cost more time than the real one.
+
+### 10.1 Root cause 1 — system animations were left enabled
+
+`RootViewWithoutFocusException` reads *“waited for the root of an application window to have window
+focus and not request layout for 10 seconds”*. The second clause is the one that mattered: while the
+three system animation scales are non-zero, the window requests layout continuously, so the condition
+never settles and every interaction on a freshly launched window times out.
+
+Gradle's `connectedDebugAndroidTest` zeroes `window_animation_scale`, `transition_animation_scale`
+and `animator_duration_scale` before the run and restores them afterwards. The manual
+`adb install` + `am instrument` path in §7 does neither, so every run in §9.4 was executing under
+animations that the supported harness would have disabled. The scales were `1.0` on this handset.
+
+This was only visible *after* fixing the root matchers, because the animation message is emitted by
+`ViewActions.click()`, and until then no action ever reached a view.
+
+### 10.2 Root cause 2 — MIUI op 10021, which adb can set after all
+
+§9.4 claimed the *Display pop-up windows while running in the background* permission is unreachable
+over adb. That was an artefact of the op name I used. `MIUIOP(10021)` is this permission, and it was
+sitting on `ignore`:
+
+```
+MIUIOP(10021): ignore; rejectTime=+6m49s343ms ago
+```
+
+The `rejectTime` matched `SYSTEM_ALERT_WINDOW`'s exactly, which is what pointed at it. The name form
+fails because the parentheses break the remote shell parser:
+
+```
+adb shell "appops set com.newsreader MIUIOP(10021) allow"   → /system/bin/sh: syntax error: unexpected '('
+adb shell "appops set com.newsreader 10021 allow"           → exit 0, verified allow
+```
+
+Two further properties of this op are operationally important:
+
+* **`adb install -r` silently resets it to `ignore`.** After reinstalling both APKs the run hung again
+  with a fresh `MIUILOG- Permission Denied` at 17:34:05 and `appops get` back to `ignore`. It must be
+  re-granted after *every* install.
+* The *USB debugging (security settings)* toggle the user enabled is what permits the write at all.
+  It was necessary, but not in the direct way §8 guessed.
+
+The user's correction stands: the earlier Twitter and `io.github.nanomuse.app` appearances were manual
+use, not MIUI auto-relaunch, and I withdraw that theory. It was never the cause — with the device
+otherwise quiet the activity start was still denied (`MIUILOG- Permission Denied … ManageFeedsActivity`
+around 16:59), which is what led me to the op.
+
+### 10.3 Order of operations, including the wrong turns
+
+| Step | Result | Reading |
+|---|---|---|
+| grant op 10021 | class **executes**: 4 tests, 2 failures | §9.4's blocker was real but not the whole story |
+| add `executePendingTransactions()` after every `dialog.show()` | **identical 2 failures**, lines shifted 97→100, 121→125 | hypothesis disproven; the shift did prove the new APK ran |
+| name the Espresso roots (`isPlatformPopup()` on the spinner `onData`, `isDialog()` on the dialog field) | **worse**: 3 failures | but the new failure carried the literal *Animations or transitions are enabled* |
+| zero the three animation scales | 4 tests, **1 failure** | both root causes now addressed; the two `inRoot` fixes had worked |
+
+The intermediate regression mattered: had I reverted the `inRoot` changes instead of reading their
+messages, the animation cause would have stayed hidden.
+
+### 10.4 Defect G — `EditFeedDialog` discarded the unsaved category on rotation
+
+The single remaining failure was a genuine product bug: after `scenario.recreate()` the spinner read
+`Uncategorised` although the user had picked *First category* and not pressed Save.
+
+```
+EditFeedDialog.kt:120   val restoredCategoryPosition = categorySpinner.selectedItemPosition
+EditFeedDialog.kt:139   categorySpinner.adapter = adapter      // assigned after the sample
+EditFeedDialog.kt:146   } else if (restoredCategoryPosition >= 0) {   // never taken
+```
+
+The selection was read before an adapter existed, so it was always `-1` and the restore branch never
+ran. Fixed by saving the selected **category id** in `onSaveInstanceState` and resolving it to an
+index after the adapter is built — an id rather than a position, so a reordered category list cannot
+silently point the feed at the wrong category. Verified: `DialogRecreationTest` **OK (4 tests)**.
+
+### 10.5 Withdrawn — there is no “defect F”; I misread a deliberate decision
+
+The one failure left after §10.2/§10.1 was `PerformException` on `checkRetrieveFullText`:
+
+```
+target view does not match … (view has effective visibility <VISIBLE> and getGlobalVisibleRect()
+covers at least <90> percent) … Target view: MaterialCheckBox{ … checkRetrieveFullText,
+visibility=GONE, width=0, height=0, has-window-focus=true }
+```
+
+I read `visibility=GONE` on a control as a bug, removed the two `gone` attributes, and watched the
+test go green. The JVM suite then disagreed, and it was right:
+
+```
+ReleaseReadinessLayoutTest > unsupportedPerFeedControlsAreHidden FAILED
+    java.lang.AssertionError at ReleaseReadinessLayoutTest.kt:112
+```
+
+That test asserts the two checkboxes are `GONE` on purpose. The decision is recorded in the plan
+(Stage 2: *“Hide `image_cache_size`, `retrieveFullText`, and `downloadAllPictures` behind their future
+implementation rather than presenting nonfunctional controls”*, and Stage 7: *“Enable the per-feed
+full-text control only now”*). Checking the implementations confirmed the hiding is correct:
+
+| Control | Verified behaviour on this branch |
+|---|---|
+| `downloadAllPictures` | Persisted, and carried through `RssSyncWorker` input data into the `Feed` it rebuilds — **never read by anything that downloads an image**. No effect whatsoever. |
+| `retrieveFullText` | One hook (`ArticleDetailActivity:80`), whose `RssParser.fetchFullContent` returns the **whole raw page HTML** and writes it through `updateContent` into the same column as feed content — no extraction, no sanitisation, no separate storage. |
+
+So my “fix” made a nonfunctional control reachable and would have let a user persist raw webpage
+markup into the article body. The layout is reverted (only a comment explaining the `gone` states was
+added), and the instrumentation test was the thing out of sync: it had *never executed*, so nobody had
+noticed that it clicked and asserted those two hidden checkboxes. It now drives the wifi-only control
+— the one per-feed setting that genuinely works — and asserts the hidden pair stays hidden.
+
+This is the second time in this plan that a green result was produced by editing the product to match
+a test written against an assumption. The lesson is the one the whole exercise is about: an assertion
+that has never run is a hypothesis, not evidence.
+
+### 10.6 Final gates (same build, same device, Redmi Note 10S / API 33)
+
+| Gate | Result |
+|---|---|
+| `am instrument` (whole package) | **OK (79 tests)**, 7/7 classes incl. `DialogRecreationTest` — was 75 executable (§9.3) |
+| `testDebugUnitTest` | **168 tests, 0 failures**, 22 suites |
+| `lintDebug` | clean, `BUILD SUCCESSFUL` |
+| `assembleDebug` / `assembleDebugAndroidTest` | `BUILD SUCCESSFUL`, JDK 21 forced |
+
+`connectedDebugAndroidTest` remains broken by the AGP 8.1.4 UTP reporter NPE (§9.5), so Stage 0's
+task-named deliverable is still not met even though the suite itself is now fully green by another
+route.
+
+Reproduction recipe for the manual instrumentation path on this handset:
+
+```
+adb shell "settings put global window_animation_scale 0"        # and the other two scales
+adb install -r -t app-debug.apk && adb install -r -t app-debug-androidTest.apk
+adb shell "appops set com.newsreader 10021 allow"               # MUST follow every install
+adb shell am instrument -w com.newsreader.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+### 10.7 Device state left behind
+
+The three animation scales were restored to the recorded originals (`1.0`, `1.0`, `1.0`).
+`MIUIOP(10021)` for `com.newsreader` is **left on `allow`** — resetting it would make the next test
+run hang, and it is a test-only grant on a debug build.
+
