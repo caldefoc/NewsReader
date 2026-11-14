@@ -1,6 +1,7 @@
 # Release Readiness — Stage 0/1/2 Verification Report
 
 **Verified:** 14 November 2026, 13:35–14:05 (local)
+**Follow-up:** 14 November 2026, 15:00–16:15 — defects A, B and D fixed, defect E found and fixed, instrumentation re-run on device (§9)
 **Target:** branch `release-readiness`, commit `368ce5b` (clean worktree, 19 commits ahead of `main`)
 **Workspace:** `d:\programming\AndroidStudioProjects\NewsReader\.worktrees\release-readiness`
 **Plan:** [`2026-11-13-release-readiness.md`](./2026-11-13-release-readiness.md)
@@ -15,19 +16,23 @@ assumed from commit messages. Each verdict names the evidence behind it.
 
 | Stage | Items | Verified complete | Still open | Exit gate |
 |---|---:|---:|---:|---|
-| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** (instrumentation executed, not green — §7) |
-| 1 — Crash and first-render stabilization | 22 | 20 | 2 | **PASS on code + manual device checks** (§8) |
+| 0 — Build and test baseline | 11 | 10 | 1 | **PASS** — suite green on device (75/75, §9.3); Gradle's own reporter is broken (§9.5) |
+| 1 — Crash and first-render stabilization | 22 | 20 | 2 | **PASS on code + manual device checks** (§8); `DialogRecreationTest` still blocked (§9.4) |
 | 2 — Data, date, and OPML integrity | 20 | 20 | 0 | **PASS**, migration proven on device (§7) |
 | **Total** | **53** | **50** | **3** | |
 
 The table above is the state **after** the device work in §7–§8; the first pass on the same day left
 5 items open because no device had been attached yet.
 
-The 3 remaining items are *unexecuted verification*, not unfinished code: Stage 0's instrumentation
-suite cannot go green until defects A and B are fixed, and Stage 1's `DialogRecreationTest` plus its
-per-dialog rotation check need MIUI's *USB debugging (security settings)* toggle. Unlike the first
-pass, **device execution did find real product defects** — A (`RssParser` content mis-routing),
-B (`RssSyncServiceTest` never runs) and D (inert “Keep Favorites” switch).
+The 3 remaining items are *unexecuted verification*, not unfinished code. Defects A, B and D have
+since been **fixed and re-verified on the device** (§9.1, §9.3), and doing so surfaced a fourth and
+more serious one — a feed URL returning 404 killed the app process (defect E, §9.2), also fixed.
+
+The counts are deliberately unchanged. One Espresso class and its per-dialog rotation check are the
+only thing still open, and their blocker is now named precisely: MIUI refuses the instrumentation's
+Activity start outright (§9.4). Separately, the plan's literal `connectedDebugAndroidTest` gate
+cannot be closed on this hardware at all, because AGP 8.1.4's test reporter crashes before emitting
+a result (§9.5) — the suite therefore runs, and is green, through `am instrument` instead.
 
 Nothing from Stages 0–2 has been merged to `main`. `main` still sits at `55ca6ae`
 (Room v3, `fallbackToDestructiveMigration()`, no ViewModel, no CI).
@@ -444,6 +449,114 @@ label contradicts the requirement, since the plan says the name is derived from 
 
 | Item | Blocker |
 |---|---|
-| `DialogRecreationTest` + per-dialog rotation check | needs MIUI *USB debugging (security settings)* enabled by hand |
-| Stage 0 instrumentation green | needs defects A and B fixed |
+| `DialogRecreationTest` + per-dialog rotation check | needs MIUI *Display pop-up windows while running in the background* for `com.newsreader`; the two USB-debugging toggles are on and not sufficient (§9.4) |
+| Stage 0 `connectedDebugAndroidTest` as written | AGP 8.1.4 UTP reporter crashes on this device; suite is green via `am instrument` (§9.3, §9.5) |
 | Device-farm / API-matrix work | still needs a provisioned emulator; none exists |
+
+---
+
+## 9. Defect fixes and second device pass (14 Nov, 15:00–16:15)
+
+### 9.1 Fixes applied
+
+| Defect | Fix | Location |
+|---|---|---|
+| A — channel vs. item `<title>`/`<description>` chosen by emptiness | ownership decided by nesting through `currentItem`, never by the accumulated channel value | `service/RssParser.kt` (`title`/`description` branches) |
+| B — `RssSyncServiceTest` never executed | `fun syncFeedHandlesParserException(): Unit = runBlocking {` so the `@Test` method is void | `androidTest/…/service/RssSyncServiceTest.kt` |
+| D — “Keep Favorites” was an inert control | `deleteOldReadArticles` takes `keepFavorites` and the setting is read at the call site | `data/dao/ArticleDao.kt`, `data/repository/NewsRepository.kt`, `ui/SettingsFragment.kt` |
+| E — dead feed URL crashed the process | one feed's `IOException` no longer aborts the batch; UI call sites guard the rethrow | `service/RssSyncService.kt`, `ui/MainActivity.kt` (swipe listener + `refreshFeeds()`) |
+
+D's predicate is `(isFavorite = 0 OR :keepFavorites = 0)`: a row is deletable when it is not
+favorited, or when the user turned the setting off and asked for a full clear. Room binds `Boolean`
+to `1`/`0`. The first attempt at this used `:keepFavorites = 1`, which deleted favorites precisely
+when the user asked to keep them; the new JVM case caught it before it reached the device.
+
+### 9.2 Defect E — found by accident, and the most severe of the four
+
+While `DialogRecreationTest` was being chased, the app died on device with:
+
+```
+11-14 15:39:45.831 E AndroidRuntime: FATAL EXCEPTION: main
+11-14 15:39:45.831 E AndroidRuntime: Process: com.newsreader, PID: 3955
+11-14 15:39:45.831 E AndroidRuntime: java.io.FileNotFoundException: https://example.com/original.xml
+11-14 15:39:45.831 E AndroidRuntime:   at com.newsreader.service.RssParser$parseFeed$2.invokeSuspend(RssParser.kt:21)
+11-14 15:39:45.831 E AndroidRuntime:   at com.newsreader.service.RssSyncService.syncFeed(RssSyncService.kt:53)
+11-14 15:39:45.831 E AndroidRuntime:   at com.newsreader.service.RssSyncService$syncAllFeeds$2.invokeSuspend(RssSyncService.kt:39)
+```
+
+The chain is deliberate at every layer except the last. `RssParser` rethrows `IOException` on
+purpose, and `RssSyncWorker` needs it: `catch (error: IOException) -> Result.retry()`. So the
+rethrow must stay. But `syncAllFeeds` rethrew *from inside the loop*, so one unreachable feed
+silently skipped every feed after it, and both `MainActivity` entry points ran it in a bare
+`lifecycleScope.launch` — an uncaught exception on the main thread. **Pull-to-refresh and the
+overflow `menu_refresh` were therefore an instant crash whenever any saved feed was unreachable**,
+and because `swipeRefreshLayout.isRefreshing = false` sat after the throwing call, the refresh
+spinner could not have stopped either. Nothing invokes `refreshFeeds()` automatically — no code sets
+`isRefreshing = true` — so the logged FATAL followed a deliberate user refresh on a handset that was
+in active use at the time. That is the ordinary path, not an edge case.
+
+Both halves are fixed: the first `IOException` is parked and rethrown after every feed has been
+attempted, and the UI paths catch `IOException` (still rethrowing `CancellationException`) behind a
+`finally` that ends the refresh.
+
+`RssSyncServiceBatchTest.unreachableFeedDoesNotSkipLaterFeedsButStillReportsTheError` pins both
+halves. It is a real guard, not a tautology: with the fix temporarily reverted the test fails on the
+batch-continuation assertion.
+
+### 9.3 Instrumentation re-run on the Redmi Note 10S (API 33), post-fix
+
+| Class | Result | Note |
+|---|---|---|
+| `RssParserTest` | **OK (15)** | was 14/15 — defect A closed |
+| `RssSyncServiceTest` | **OK (10)** | class previously refused to initialize — defect B closed |
+| `ArticleDaoTest` | **OK (21)** | includes the new *Keep Favorites off* case |
+| `NewsReaderDatabaseMigrationTest` | **OK (2)** | |
+| `CategoryDaoTest` | **OK (11)** | |
+| `FeedDaoTest` | **OK (16)** | |
+| `DialogRecreationTest` | *not executed* | §9.4 |
+
+**75 of 75 executable instrumentation tests pass.** JVM suite: **168 tests, 0 failures** (was 163).
+`lintDebug`: **0 errors**; the same 3 warnings as before (`GradleDependency` ×2, `SetTextI18n` ×1).
+`BUILD SUCCESSFUL` from a `clean` run, `JAVA_HOME` forced to JDK 21.
+
+After installing the fixed APK the app process survived launch with the crash buffer empty — but
+the explicit swipe-refresh could not be re-tested, because the phone locked behind its PIN. That
+last gesture is worth one manual confirmation.
+
+### 9.4 Why `DialogRecreationTest` still cannot run — and it is not the USB toggles
+
+The user enabled *USB debugging* and *USB debugging (security settings)*, which is what §8 named as
+the blocker. That was **wrong**, and the log says so:
+
+```
+15:36:22.990 ActivityTaskManager: START u0 {… cmp=com.newsreader/.ui.ManageFeedsActivity} from uid 10838 … callingPackage com.newsreader
+15:36:22.999 ActivityStarterImpl: MIUILOG- Permission Denied Activity : Intent {… cmp=com.newsreader/.ui.ManageFeedsActivity } pkg : com.newsreader uid : 10838 tuid : 10689
+```
+
+MIUI rejects the Activity start, so `ActivityScenario.launch` waits forever for a `RESUME` that
+never arrives; `am instrument` prints the class name and then nothing at all. Ruled out by check:
+screen was `mWakefulness=Awake` with `isKeyguardShowing=false`, and the foreground belonged to other
+apps (`io.github.nanomuse.app`, then `com.twitter.android`) — the phone was in active use.
+
+The missing grant is the per-app MIUI permission **Display pop-up windows while running in the
+background** (Settings → Apps → Manage apps → News Reader → Other permissions). It is not reachable
+over adb: `appops set com.newsreader SYSTEM_ALERT_WINDOW allow` is silently discarded and `appops get`
+keeps reporting `default`. Trying to make the process visible first (`am start MainActivity`, then
+`am instrument`) was inconclusive for the reason above.
+
+### 9.5 `connectedDebugAndroidTest` cannot be the reporter on this device
+
+The task now gets past installation — progress in itself — but dies inside AGP 8.1.4's runner:
+
+```
+Unknown platform error occurred when running the UTP test suite.
+java.lang.NullPointerException
+    at com.google.testing.platform.executor.SingleDeviceExecutor$execute$3.invoke(SingleDeviceExecutor.kt:101)
+    at com.google.testing.platform.result.TestResultListenerManager.afterTestSuite(TestResultListenerManager.kt:139)
+> Task :app:connectedDebugAndroidTest FAILED
+```
+
+The emitted XML is `tests="0" failures="0"`, i.e. no result at all rather than a failing one. This is
+a harness defect, not product behaviour, so the honest reading is: the *suite* is green (§9.3) and the
+*Gradle task* is unusable on this hardware. Stage 0's item stays unticked because it names that
+task and its report as the deliverable.
