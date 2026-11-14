@@ -1,6 +1,7 @@
 package com.newsreader.ui
 
 import android.util.Log
+import androidx.fragment.app.DialogFragment
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onData
@@ -223,6 +224,47 @@ class DialogRecreationTest {
             }
             assertEquals(WorkInfo.State.FAILED, fetchState)
             onView(withText("Restored feed")).check(matches(isDisplayed()))
+        }
+    }
+
+    @Test
+    fun addFeedDialog_recreatesWithoutOverwritingUnsavedCategory() {
+        runBlocking {
+            application.repository.insertCategory(Category(name = "First category"))
+        }
+
+        ActivityScenario.launch(ManageFeedsActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                AddFeedDialog().show(activity.supportFragmentManager, "add_feed")
+                activity.supportFragmentManager.executePendingTransactions()
+            }
+            onView(withId(R.id.feedName)).perform(typeText("Unsaved feed"), closeSoftKeyboard())
+            onView(withId(R.id.feedUrl)).perform(typeText("https://example.com/unsaved.xml"), closeSoftKeyboard())
+            // AddFeedDialog fills the spinner from a suspend Room query, and the popup window is
+            // not reachable as an Activity view, so no Espresso idling hook can observe it. Without
+            // this bounded wait the adapter can still be empty when the popup opens and onData
+            // reports "0 elements that matched".
+            Thread.sleep(500)
+            onView(withId(R.id.categorySpinner)).perform(click())
+            onData(anything()).inRoot(RootMatchers.isPlatformPopup()).atPosition(1).perform(click())
+            // Assert the pick landed before recreating: without this the test would pass even
+            // if the selection never took, and could not distinguish that from a lost restore.
+            onView(withId(R.id.categorySpinner))
+                .check(matches(withSpinnerText(containsString("First category"))))
+
+            scenario.recreate()
+
+            onView(withId(R.id.feedName)).check(matches(withText("Unsaved feed")))
+            onView(withId(R.id.feedUrl)).check(matches(withText("https://example.com/unsaved.xml")))
+            onView(withId(R.id.categorySpinner))
+                .check(matches(withSpinnerText(containsString("First category"))))
+
+            // Dismiss explicitly: a dialog window left standing makes the next test in the class
+            // wait for a root that never takes focus (RootViewWithoutFocusException).
+            scenario.onActivity { activity ->
+                (activity.supportFragmentManager.findFragmentByTag("add_feed") as? DialogFragment)
+                    ?.dismissAllowingStateLoss()
+            }
         }
     }
 }

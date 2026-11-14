@@ -38,6 +38,8 @@ class AddFeedDialog : DialogFragment() {
     private var enqueuingWorkId: UUID? = null
     private var observedWorkId: UUID? = null
     private var recoveringWorkId: UUID? = null
+    private var hasRestoredCategory = false
+    private var savedCategoryCategoryId: Long? = null
 
     private lateinit var nameEdit: EditText
     private lateinit var displayNameEdit: EditText
@@ -60,6 +62,9 @@ class AddFeedDialog : DialogFragment() {
             ?.let(UUID::fromString)
         enqueueCompleted = pendingWorkId != null &&
             savedInstanceState?.getBoolean(STATE_ENQUEUE_COMPLETED) == true
+        hasRestoredCategory = savedInstanceState?.containsKey(STATE_CATEGORY_ID) == true
+        savedCategoryCategoryId = savedInstanceState?.takeIf { hasRestoredCategory }
+            ?.getLong(STATE_CATEGORY_ID, NO_CATEGORY)
 
         loadCategories()
 
@@ -92,6 +97,11 @@ class AddFeedDialog : DialogFragment() {
         super.onSaveInstanceState(outState)
         pendingWorkId?.let { outState.putString(STATE_PENDING_WORK_ID, it.toString()) }
         outState.putBoolean(STATE_ENQUEUE_COMPLETED, enqueueCompleted)
+        if (::categorySpinner.isInitialized) {
+            val position = categorySpinner.selectedItemPosition
+            val categoryId = if (position > 0) categories.getOrNull(position - 1)?.id else null
+            outState.putLong(STATE_CATEGORY_ID, categoryId ?: NO_CATEGORY)
+        }
     }
 
     override fun onCancel(dialog: DialogInterface) {
@@ -104,7 +114,7 @@ class AddFeedDialog : DialogFragment() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 categories = repository.getAllCategoriesSync()
-                val restoredCategoryPosition = categorySpinner.selectedItemPosition
+                val liveCategoryPosition = categorySpinner.selectedItemPosition
                 val categoryNames = mutableListOf("Uncategorised")
                 categoryNames.addAll(categories.map { it.name })
                 val adapter = ArrayAdapter(
@@ -114,8 +124,16 @@ class AddFeedDialog : DialogFragment() {
                 )
                 adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
                 categorySpinner.adapter = adapter
-                if (restoredCategoryPosition >= 0) {
-                    categorySpinner.setSelection(restoredCategoryPosition.coerceAtMost(categoryNames.lastIndex))
+                if (liveCategoryPosition > 0) {
+                    categorySpinner.setSelection(liveCategoryPosition.coerceAtMost(categoryNames.lastIndex))
+                } else if (hasRestoredCategory) {
+                    // The pick has to be re-applied after the adapter exists. Sampling
+                    // selectedItemPosition beforehand always yields -1, which silently dropped an
+                    // unsaved selection back to "Uncategorised" on every recreation.
+                    val restoredIndex = savedCategoryCategoryId
+                        ?.let { id -> categories.indexOfFirst { it.id == id } }
+                        ?: -1
+                    categorySpinner.setSelection(if (restoredIndex >= 0) restoredIndex + 1 else 0)
                 }
                 categoriesReady = true
                 resumePendingSave()
@@ -311,6 +329,8 @@ class AddFeedDialog : DialogFragment() {
         const val EXTRA_WORK_ID = "work_id"
         private const val STATE_PENDING_WORK_ID = "pending_work_id"
         private const val STATE_ENQUEUE_COMPLETED = "enqueue_completed"
+        private const val STATE_CATEGORY_ID = "selected_category_id"
         private const val NO_ID = -1L
+        private const val NO_CATEGORY = -1L
     }
 }
