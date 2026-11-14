@@ -38,7 +38,48 @@ interface ArticleDao {
     
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertArticles(articles: List<Article>)
-    
+
+    // Sync-owned write. IGNORE instead of REPLACE so a duplicate that slips in concurrently cannot
+    // reset the reading state of the row that won the race.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfNew(article: Article): Long
+
+    /**
+     * Refreshes only the fields that come from the feed document. `id`, `isRead` and `isFavorite`
+     * are deliberately absent: they belong to the user, so a routine sync must never reset them.
+     */
+    @Query("""
+        UPDATE articles SET title = :title, link = :link, description = :description,
+            content = :content, pubDate = :pubDate, author = :author, imageUrl = :imageUrl
+        WHERE guid = :guid AND feedId = :feedId
+    """)
+    suspend fun updateFetchedMetadata(guid: String, feedId: Long, title: String, link: String,
+        description: String, content: String, pubDate: Long, author: String, imageUrl: String)
+
+    /**
+     * Atomically stores a freshly fetched article: new guids are inserted, known guids are refetched
+     * through the metadata-only update so previously wrong dates or content can be repaired without
+     * touching the reading state. Returns the new row id, or -1 when the article already existed.
+     */
+    @Transaction
+    suspend fun upsertArticleFromFetch(article: Article): Long {
+        if (getArticleByGuid(article.guid, article.feedId) != null) {
+            updateFetchedMetadata(
+                guid = article.guid,
+                feedId = article.feedId,
+                title = article.title,
+                link = article.link,
+                description = article.description,
+                content = article.content,
+                pubDate = article.pubDate,
+                author = article.author,
+                imageUrl = article.imageUrl
+            )
+            return -1L
+        }
+        return insertIfNew(article)
+    }
+
     @Update
     suspend fun updateArticle(article: Article)
     

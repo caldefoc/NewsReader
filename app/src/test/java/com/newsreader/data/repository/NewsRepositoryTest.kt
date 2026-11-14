@@ -269,6 +269,14 @@ class NewsRepositoryTest {
     }
 
     @Test
+    fun upsertArticleFromFetchDelegatesToDao() = runBlocking {
+        val article = Article(feedId = 1, title = "T", link = "", guid = "g1")
+        coEvery { articleDao.upsertArticleFromFetch(article) } returns -1L
+
+        assertEquals(-1L, repository.upsertArticleFromFetch(article))
+    }
+
+    @Test
     fun updateReadStatusDelegatesToDao() = runBlocking {
         coEvery { articleDao.updateReadStatus(1L, true) } just Runs
 

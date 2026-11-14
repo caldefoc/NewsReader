@@ -85,10 +85,8 @@ class RssSyncServiceTest {
             Feed(id = 2, name = "F2", url = "http://f2.com")
         )
         coEvery { repository.getAllFeedsSync() } returns feeds
-        coEvery { repository.getArticleByGuid(any(), any()) } returns null
-        coEvery { repository.insertArticle(any()) } returns 1L
-        coEvery { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) } just Runs
-        coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
+        coEvery { repository.upsertArticleFromFetch(any()) } returns 1L
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any()) } just Runs
 
         val mockParser = mockk<RssParser>()
         coEvery { mockParser.parseFeed(any(), any()) } returns Pair(
@@ -99,7 +97,9 @@ class RssSyncServiceTest {
         val original = installMockParser(mockParser)
         try {
             RssSyncService.syncAllFeeds(context, repository)
-            coVerify(exactly = 2) { repository.updateFeedLastUpdate(any(), any()) }
+            // One metadata write path per feed; the separate last-update call is folded into it.
+            coVerify(exactly = 2) { repository.updateFeedSyncMetadata(any(), any(), any()) }
+            coVerify(exactly = 0) { repository.updateFeedLastUpdate(any(), any()) }
         } finally {
             restoreParser(original)
         }
@@ -115,22 +115,22 @@ class RssSyncServiceTest {
             listOf(Article(feedId = 1, title = "New Article", link = "http://test.com/1", guid = "new-guid"))
         )
 
-        coEvery { repository.getArticleByGuid("new-guid", 1L) } returns null
-        coEvery { repository.insertArticle(any()) } returns 1L
-        coEvery { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) } just Runs
-        coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
+        coEvery { repository.upsertArticleFromFetch(any()) } returns 1L
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any()) } just Runs
 
         val original = installMockParser(mockParser)
         try {
             RssSyncService.syncFeed(feed, repository, context)
-            coVerify(exactly = 1) { repository.insertArticle(match { it.guid == "new-guid" }) }
+            coVerify(exactly = 1) {
+                repository.upsertArticleFromFetch(match { it.guid == "new-guid" })
+            }
         } finally {
             restoreParser(original)
         }
     }
 
     @Test
-    fun syncFeedSkipsExistingArticles() = runBlocking {
+    fun syncFeedRefetchesExistingArticlesThroughTheStatePreservingUpsert() = runBlocking {
         val feed = Feed(id = 1, name = "TestFeed", url = "http://test.com")
         val existingArticle = Article(id = 10, feedId = 1, title = "Existing", link = "", guid = "existing-guid")
 
@@ -140,14 +140,18 @@ class RssSyncServiceTest {
             listOf(existingArticle)
         )
 
-        coEvery { repository.getArticleByGuid("existing-guid", 1L) } returns existingArticle
-        coEvery { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) } just Runs
-        coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
+        coEvery { repository.upsertArticleFromFetch(any()) } returns -1L
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any()) } just Runs
 
         val original = installMockParser(mockParser)
         try {
             RssSyncService.syncFeed(feed, repository, context)
+            // A known guid is refreshed through the upsert, never re-inserted with REPLACE.
+            coVerify(exactly = 1) {
+                repository.upsertArticleFromFetch(match { it.guid == "existing-guid" })
+            }
             coVerify(exactly = 0) { repository.insertArticle(any()) }
+            coVerify(exactly = 0) { repository.insertArticles(any()) }
         } finally {
             restoreParser(original)
         }
@@ -171,7 +175,7 @@ class RssSyncServiceTest {
 
         RssSyncService.syncAllFeeds(context, repository)
 
-        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any()) }
     }
 
     @Test
@@ -181,7 +185,7 @@ class RssSyncServiceTest {
 
         RssSyncService.syncFeed(feed, repository, context)
 
-        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any()) }
     }
 
     @Test
@@ -212,7 +216,7 @@ class RssSyncServiceTest {
         try {
             RssSyncService.syncFeed(feed, repository, context)
 
-            coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any()) }
             coVerify(exactly = 1) { repository.updateFeedLastUpdate(1L, any()) }
         } finally {
             restoreParser(original)
@@ -225,11 +229,11 @@ class RssSyncServiceTest {
 
         RssSyncService.syncAllFeeds(context, repository)
 
-        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any()) }
     }
 
     @Test
-    fun syncFeedUpdatesFeedMetadata() = runBlocking {
+    fun syncFeedUpdatesFeedMetadataWithoutTouchingTheFeedName() = runBlocking {
         val feed = Feed(id = 1, name = "Old Name", url = "http://test.com")
 
         val mockParser = mockk<RssParser>()
@@ -238,22 +242,23 @@ class RssSyncServiceTest {
             emptyList()
         )
 
-        coEvery { repository.updateFeedSyncMetadata(any(), any(), any(), any(), any()) } just Runs
-        coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any()) } just Runs
 
         val original = installMockParser(mockParser)
         try {
             RssSyncService.syncFeed(feed, repository, context)
 
-            coVerify {
+            // The channel title is not part of the contract any more: only description and the
+            // sync timestamp are refreshed, and the row is never rewritten wholesale.
+            coVerify(exactly = 1) {
                 repository.updateFeedSyncMetadata(
                     feedId = 1L,
-                    previousName = "Old Name",
-                    fetchedName = "New Name",
                     description = "Updated",
                     lastUpdateTime = any()
                 )
             }
+            coVerify(exactly = 0) { repository.updateFeed(any()) }
+            coVerify(exactly = 0) { repository.updateFeedLastUpdate(any(), any()) }
         } finally {
             restoreParser(original)
         }

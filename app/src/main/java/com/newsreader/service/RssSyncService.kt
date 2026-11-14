@@ -51,27 +51,29 @@ object RssSyncService {
     suspend fun syncFeed(feed: Feed, repository: NewsRepository, context: Context) = withContext(Dispatchers.IO) {
         try {
             val (parsedFeed, articles) = parser.parseFeed(feed.url, feed.id)
-            
-            parsedFeed?.let {
+            val syncedAt = System.currentTimeMillis()
+
+            if (parsedFeed != null) {
+                // Updates description and lastUpdateTime only: the feed name the user saved is never
+                // replaced by the channel title found in the document.
                 repository.updateFeedSyncMetadata(
                     feedId = feed.id,
-                    previousName = feed.name,
-                    fetchedName = it.name,
-                    description = it.description,
-                    lastUpdateTime = System.currentTimeMillis()
+                    description = parsedFeed.description,
+                    lastUpdateTime = syncedAt
                 )
+            } else {
+                repository.updateFeedLastUpdate(feed.id, syncedAt)
             }
-            
+
             var newArticleCount = 0
             articles.forEach { article ->
-                val existing = repository.getArticleByGuid(article.guid, feed.id)
-                if (existing == null) {
-                    repository.insertArticle(article)
+                // Upsert instead of insert-only: a known guid is refetched field by field so stale
+                // content or a previously wrong date is repaired, while id/isRead/isFavorite stay
+                // owned by the user.
+                if (repository.upsertArticleFromFetch(article) > 0L) {
                     newArticleCount++
                 }
             }
-            
-            repository.updateFeedLastUpdate(feed.id, System.currentTimeMillis())
             
             // Show notification if new articles
             if (newArticleCount > 0) {

@@ -43,19 +43,21 @@ interface FeedDao {
     @Update
     suspend fun updateFeed(feed: Feed)
 
+    /**
+     * Routine sync metadata refresh. `name` and `displayName` are user-owned and are deliberately
+     * absent from the SET list: the channel title inside an RSS document is not the name the user
+     * saved, so no sync may overwrite it.
+     */
     @Query(
         """
         UPDATE feeds
-        SET name = CASE WHEN name = :previousName THEN :fetchedName ELSE name END,
-            description = :description,
+        SET description = :description,
             lastUpdateTime = :lastUpdateTime
         WHERE id = :feedId
         """
     )
     suspend fun updateSyncMetadata(
         feedId: Long,
-        previousName: String,
-        fetchedName: String,
         description: String,
         lastUpdateTime: Long
     )

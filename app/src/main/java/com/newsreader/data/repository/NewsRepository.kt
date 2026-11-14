@@ -38,11 +38,9 @@ class NewsRepository(
     suspend fun updateFeed(feed: Feed) = feedDao.updateFeed(feed)
     suspend fun updateFeedSyncMetadata(
         feedId: Long,
-        previousName: String,
-        fetchedName: String,
         description: String,
         lastUpdateTime: Long
-    ) = feedDao.updateSyncMetadata(feedId, previousName, fetchedName, description, lastUpdateTime)
+    ) = feedDao.updateSyncMetadata(feedId, description, lastUpdateTime)
     suspend fun deleteFeed(feed: Feed) = feedDao.deleteFeed(feed)
     suspend fun updateFeedLastUpdate(feedId: Long, time: Long) = feedDao.updateLastUpdateTime(feedId, time)
     
@@ -58,6 +56,8 @@ class NewsRepository(
     suspend fun getArticleByGuid(guid: String, feedId: Long): Article? = articleDao.getArticleByGuid(guid, feedId)
     suspend fun insertArticle(article: Article): Long = articleDao.insertArticle(article)
     suspend fun insertArticles(articles: List<Article>) = articleDao.insertArticles(articles)
+    suspend fun upsertArticleFromFetch(article: Article): Long =
+        articleDao.upsertArticleFromFetch(article)
     suspend fun updateArticle(article: Article) = articleDao.updateArticle(article)
     suspend fun updateReadStatus(id: Long, isRead: Boolean) = articleDao.updateReadStatus(id, isRead)
     suspend fun updateFavoriteStatus(id: Long, isFavorite: Boolean) = articleDao.updateFavoriteStatus(id, isFavorite)

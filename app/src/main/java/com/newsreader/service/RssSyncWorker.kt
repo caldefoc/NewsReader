@@ -63,8 +63,6 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
         repository.updateFeedSyncMetadata(
             feedId = feed.id,
-            previousName = feed.name,
-            fetchedName = parsedFeed.name,
             description = parsedFeed.description,
             lastUpdateTime = System.currentTimeMillis()
         )

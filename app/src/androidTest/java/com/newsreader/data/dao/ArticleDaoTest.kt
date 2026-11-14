@@ -253,14 +253,39 @@ class ArticleDaoTest {
     }
 
     @Test
-    fun insertDuplicateGuidReplaces() = runBlocking {
+    fun syncUpsertOfDuplicateGuidPreservesStateAndRefreshesMetadata() = runBlocking {
         val feedId = insertTestFeed()
-        articleDao.insertArticle(Article(feedId = feedId, title = "V1", link = "", guid = "dup"))
-        articleDao.insertArticle(Article(feedId = feedId, title = "V2", link = "", guid = "dup"))
+        val storedId = articleDao.insertArticle(
+            Article(
+                feedId = feedId, title = "V1", link = "http://test.com/1", description = "old",
+                content = "old", pubDate = 100L, author = "Old", imageUrl = "old.png",
+                isRead = true, isFavorite = true, guid = "dup"
+            )
+        )
+
+        // Routine sync re-fetches the same guid with different content and default flags.
+        articleDao.upsertArticleFromFetch(
+            Article(
+                feedId = feedId, title = "V2", link = "http://test.com/2", description = "new",
+                content = "new", pubDate = 200L, author = "New", imageUrl = "new.png",
+                isRead = false, isFavorite = false, guid = "dup"
+            )
+        )
 
         val all = articleDao.getAllArticles().first()
         assertEquals(1, all.size)
-        assertEquals("V2", all[0].title)
+        val row = all[0]
+        assertEquals(storedId, row.id)
+        assertEquals("V2", row.title)
+        assertEquals("http://test.com/2", row.link)
+        assertEquals("new", row.description)
+        assertEquals("new", row.content)
+        assertEquals(200L, row.pubDate)
+        assertEquals("New", row.author)
+        assertEquals("new.png", row.imageUrl)
+        // Reading state is owned by the user, so a sync must never reset it.
+        assertTrue(row.isRead)
+        assertTrue(row.isFavorite)
     }
 
     @Test
