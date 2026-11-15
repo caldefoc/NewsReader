@@ -25,11 +25,13 @@ defects that no JVM test could reach.
 | `testDebugUnitTest` | **237 tests, 0 failures**, 30 classes (was 210 with 1 failure at the audit) |
 | `lintDebug` | `BUILD SUCCESSFUL`, 0 errors |
 | `assembleDebug` / `assembleDebugAndroidTest` | `BUILD SUCCESSFUL` |
-| Device: first launch, auto-update off, auto-update on | **observed and correct** (§5) |
-| Device: offline, two boots, instrumentation suite | **not observed** — blocked by the handset (§6) |
+| Device readings: first launch, auto-update off, auto-update on, offline | **observed and correct** (§5) |
+| Device instrumentation (`adb … am instrument`) | **OK (81 tests)**, 7 classes — includes the 5→6 migration case that had never executed |
+| Device readings: two boot reconciliations | **not observable on this handset** (§6) |
 
-**Stage 3 exit gate: met on behaviour.** The single open item is a device reading whose substance is
-covered by tests; §6 states exactly which readings were taken and which were not.
+**Stage 3 exit gate: met on behaviour.** The single open item is the two-boot variant of a device
+reading; every other reading in that bullet was taken, and the boot logic is covered by unit tests.
+§6 states exactly what was measured and why the boot case cannot be.
 
 ---
 
@@ -105,6 +107,7 @@ device pass supplied the missing observation.
 | `gradlew.bat assembleDebug assembleDebugAndroidTest` | `BUILD SUCCESSFUL` — instrumentation sources compile |
 | `adb install -r -t` (both APKs), `am start`, `uiautomator dump`, `screencap` | device checks in §5 |
 | `run-as com.newsreader cat no_backup/androidx.work.workdb` (queried with Python) | WorkManager state in §5 |
+| `adb shell am instrument -w com.newsreader.test/androidx.test.runner.AndroidJUnitRunner` | **OK (81 tests)** in 65.3 s |
 
 Stage 3 suites: `SyncSchedulerTest` 25, `SettingsRepositoryTest` 14, `RssSyncWorkerSyncResultTest` 12,
 `SyncResultTest` 6, `MainActivitySyncStatusTest` 6, `FeedSyncStatusTest` 5, `CleanupWorkerTest` 4,
@@ -122,6 +125,9 @@ The device reported by `dumpsys jobscheduler` is the system side; `androidx.work
 | **First launch, empty database** | App renders the labelled empty state ("No feeds available. Tap Add Feed to get started.") with no status line and **no crash** — the defect-6 fix. WorkManager holds exactly **2** requests: `feed-sync-periodic` ENQUEUED (interval 3 600 000) and `feed-sync-startup` SUCCEEDED; **1 live**. `dumpsys jobscheduler` lists **1** job for the package with `Required constraints: TIMING_DELAY CONNECTIVITY` |
 | **Auto Update → off**, through the real Settings UI | Preference file shows `auto_update` false; `feed-sync-periodic` becomes **CANCELLED**, live requests **0**, and `dumpsys jobscheduler` drops to **0** jobs for the package |
 | **Auto Update → on** | `feed-sync-periodic` **ENQUEUED** again, **1 live**, **1** system job |
+| **Offline (aeroplane mode), job constraints** | The package's job reported `Required constraints: CONNECTIVITY` with `Unsatisfied constraints: CONNECTIVITY` — the scheduler will not run it, which is the "no fetch while constrained" guarantee |
+| **Offline, manual refresh** | The deferral toast appeared and the process stayed alive; the queued `feed-sync-startup` work completed as **SUCCEEDED**, not `retry()`, i.e. the deferral-is-not-a-failure rule working on hardware |
+| **Instrumentation suite** (`am instrument -w …AndroidJUnitRunner`) | **OK (81 tests)**, 65.3 s, 7 classes: `ArticleDaoTest` 21, `FeedDaoTest` 16, `RssParserTest` 15, `CategoryDaoTest` 11, `RssSyncServiceTest` 10, `DialogRecreationTest` 5, `NewsReaderDatabaseMigrationTest` 3 — the last of which now includes the 5→6 sync-status migration that had only ever been authored |
 | **Settings summaries** (defect 7, before/after) | Before: Update Interval and Keep Read Items both read **"Not set"** while Auto Cleanup read "Never". After `<string-array>`: Update Interval reads **"1 hour"** |
 
 A snapshot taken while the process was being killed showed both requests as `RUNNING`; re-reading after
@@ -139,32 +145,35 @@ truncated-log readings in the main verification report.
 |---|---|
 | After first launch | **taken** — 1 live periodic request, 1 system job |
 | After a preference change (off, then on) | **taken** — 0 then 1 live request, 0 then 1 system job |
-| Offline / constrained | **not taken** |
-| Two boot reconciliations | **not taken** |
+| Offline / constrained | **taken** — `CONNECTIVITY` required and unsatisfied; manual refresh deferred without a crash |
+| Two boot reconciliations | **not observable on this handset** (below) |
 
-Two independent blockers, both environmental:
+One blocker remains, and it is the ROM rather than the app:
 
 1. **`BOOT_COMPLETED` cannot be sent from the shell.**
    `adb shell am broadcast -a android.intent.action.BOOT_COMPLETED -p com.newsreader` returns
    `SecurityException: Permission Denial: not allowed to send broadcast android.intent.action.BOOT_COMPLETED
    from pid=…, uid=2000`. A real reboot is the only way to deliver it.
-2. **A real reboot breaks the install on this handset.** After `adb reboot`, the package remained
-   installed (`pm path` resolved, Activity Resolver Table still listed `MainActivity`) but
-   `/data/user/0/com.newsreader` was **gone**, every later launch failed with
-   `Error type 3 … Activity class does not exist`, and `pm clear` / `pm install-existing` / `pm enable`
-   could not recreate the data directory. Reinstalling is refused with
-   `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user` — the MIUI **Install via USB** developer
-   toggle, which the main verification report already records as reverting on this device (§10.7).
+2. **A real reboot destroys the app's data on this handset — reproduced twice.** After `adb reboot`
+   the package stays installed (`pm path` resolves; the Activity Resolver Table still lists
+   `MainActivity`; `User 0: installed=true`) but `/data/user/0/com.newsreader` is **gone**. Every later
+   launch fails with `Error type 3 … Activity class does not exist`, `pm clear` / `pm install-existing`
+   / `pm enable` cannot recreate the directory, and because WorkManager has no database to reschedule
+   from the system job count is **0** until the app runs again — which it cannot.
+
+   That is precisely the state boot-time reconciliation is supposed to handle, so the reading cannot be
+   taken here: the OS removes the app's own data before our `BootReceiver` could act. Reinstalling to
+   restore the app then needs the MIUI **Install via USB** developer toggle, which reverts on every
+   reboot (the main verification report records the same behaviour in §10.7).
 
 The boot *logic* remains covered by `twoBootsLeaveExactlyOnePeriodicRequest`,
 `bootSchedulesTheIntervalTheUserPicked`, `bootClampsAnIntervalBelowThePeriodicWorkFloor`,
 `bootNeverUsesBroadCancellationOnceTheScheduleIsReconciled` and
 `theFirstBootAfterAnUpgradeClearsLegacyWorkExactlyOnce`.
 
-**To finish:** re-enable *Settings → Developer options → Install via USB* on the handset, then
-`adb install -r -t` both APKs, and run (a) the whole instrumentation package via `am instrument`,
-(b) the offline reading with aeroplane mode, and (c) one boot reading per reboot. The MIUI op-10021
-recipe and the animation scales from §10.6 of the main report still apply.
+**To close it elsewhere:** a non-MIUI device or an emulator can run the boot reading directly —
+`adb shell am broadcast -a android.intent.action.BOOT_COMPLETED` still will not work, so it needs a real
+`adb reboot` and then a `dumpsys jobscheduler` read before opening the app.
 
 ---
 
@@ -175,7 +184,8 @@ recipe and the animation scales from §10.6 of the main report still apply.
 | Branch | `release-readiness`, **not merged to `main`** |
 | Stage 3 commits | `34a7b5b` (cleanup/favorites), `f54499f` (results, status, migration, re-arm, trigger), `e7ece00` (device-found crash and preference-value fixes) |
 | Earlier Stage 3 commit | `23941cf` (scheduler scaffold) |
-| Docs | `a83781c` merges `main`'s Stage 0–2 record; `4cb54aa` ticks the Stage 3 boxes; Stage 3 notes updated with the device results |
+| Docs | `a83781c` merges `main`'s Stage 0–2 record; `4cb54aa` and `975a74f` tick the Stage 3 boxes and record the device readings |
+| Device state left behind | `window_animation_scale` / `transition_animation_scale` / `animator_duration_scale` restored to `1.0`; aeroplane mode off; MIUI op 10021 left granted. **The app needs a reinstall to be usable again** — the last reboot removed its data directory, and "Install via USB" reverted with it, so `adb install` currently fails with `INSTALL_FAILED_USER_RESTRICTED` |
 | Working tree | clean |
 
 Merging the branch into `main` is a separate decision and has not been made.
