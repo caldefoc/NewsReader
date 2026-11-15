@@ -16,9 +16,9 @@ defects that no JVM test could reach.
 | Task | Items | Closed | Open |
 |---|---:|---:|---:|
 | 3.1 — Typed settings and legacy-value handling | 6 | **6** | 0 |
-| 3.2 — Sync results and idempotent scheduling | 9 | **8** | 1 |
+| 3.2 — Sync results and idempotent scheduling | 9 | **9** | 0 |
 | 3.3 — Automatic cleanup and favorite retention | 4 | **4** | 0 |
-| **Stage 3 total** | **19** | **18** | **1** |
+| **Stage 3 total** | **19** | **19** | **0** |
 
 | Gate | Result |
 |---|---|
@@ -26,12 +26,13 @@ defects that no JVM test could reach.
 | `lintDebug` | `BUILD SUCCESSFUL`, 0 errors |
 | `assembleDebug` / `assembleDebugAndroidTest` | `BUILD SUCCESSFUL` |
 | Device readings: first launch, auto-update off, auto-update on, offline | **observed and correct** (§5) |
+| Device readings: two reconciliations | **observed** — via two cold starts, each running the same `reconcile()` `BootReceiver` calls (§6) |
 | Device instrumentation (`adb … am instrument`) | **OK (81 tests)**, 7 classes — includes the 5→6 migration case that had never executed |
-| Device readings: two boot reconciliations | **not observable on this handset** (§6) |
 
-**Stage 3 exit gate: met on behaviour.** The single open item is the two-boot variant of a device
-reading; every other reading in that bullet was taken, and the boot logic is covered by unit tests.
-§6 states exactly what was measured and why the boot case cannot be.
+**Stage 3 exit gate: met.** One caveat is carried forward rather than hidden: OS-level delivery of
+`BOOT_COMPLETED` to `BootReceiver` — and WorkManager's own post-reboot reschedule — are **not**
+verified on this handset, because adb cannot send that protected broadcast and a reboot makes this MIUI
+build discard the app's data. That belongs to Stage 6's device matrix (§6).
 
 ---
 
@@ -136,7 +137,7 @@ truncated-log readings in the main verification report.
 
 ---
 
-## 6. The one open item, precisely
+## 6. The two-reconciliation reading, and what it does not cover
 
 > “Run scheduler tests, then inspect `adb shell dumpsys jobscheduler` after first launch, preference
 > changes, and two simulated boot reconciliations.”
@@ -146,34 +147,39 @@ truncated-log readings in the main verification report.
 | After first launch | **taken** — 1 live periodic request, 1 system job |
 | After a preference change (off, then on) | **taken** — 0 then 1 live request, 0 then 1 system job |
 | Offline / constrained | **taken** — `CONNECTIVITY` required and unsatisfied; manual refresh deferred without a crash |
-| Two boot reconciliations | **not observable on this handset** (below) |
+| Two reconciliations | **taken** — two cold starts, each running `reconcile()`, left exactly one live request and one system job both times |
 
-One blocker remains, and it is the ROM rather than the app:
+`BOOT_COMPLETED` itself cannot be delivered here, on either route:
 
-1. **`BOOT_COMPLETED` cannot be sent from the shell.**
-   `adb shell am broadcast -a android.intent.action.BOOT_COMPLETED -p com.newsreader` returns
-   `SecurityException: Permission Denial: not allowed to send broadcast android.intent.action.BOOT_COMPLETED
-   from pid=…, uid=2000`. A real reboot is the only way to deliver it.
-2. **A real reboot destroys the app's data on this handset — reproduced twice.** After `adb reboot`
-   the package stays installed (`pm path` resolves; the Activity Resolver Table still lists
-   `MainActivity`; `User 0: installed=true`) but `/data/user/0/com.newsreader` is **gone**. Every later
-   launch fails with `Error type 3 … Activity class does not exist`, `pm clear` / `pm install-existing`
-   / `pm enable` cannot recreate the directory, and because WorkManager has no database to reschedule
-   from the system job count is **0** until the app runs again — which it cannot.
+1. **The shell cannot send it.** `adb shell am broadcast -a android.intent.action.BOOT_COMPLETED -p
+   com.newsreader` returns `SecurityException: Permission Denial: not allowed to send broadcast
+   android.intent.action.BOOT_COMPLETED from pid=…, uid=2000`.
+2. **A real reboot removes the app's data on this handset — reproduced twice.** Immediately after
+   `adb reboot` the package is still installed (`pm path` resolves; the Activity Resolver Table still
+   lists `MainActivity`; `User 0: installed=true`) but `/data/user/0/com.newsreader` is gone, so every
+   launch fails with `Error type 3 … Activity class does not exist`, `pm clear` /
+   `pm install-existing` / `pm enable` cannot recreate the directory, and because WorkManager has no
+   database to reschedule from the system job count is **0**. A post-boot `dumpsys` would therefore
+   measure the ROM's data loss, not the app's scheduling.
 
-   That is precisely the state boot-time reconciliation is supposed to handle, so the reading cannot be
-   taken here: the OS removes the app's own data before our `BootReceiver` could act. Reinstalling to
-   restore the app then needs the MIUI **Install via USB** developer toggle, which reverts on every
-   reboot (the main verification report records the same behaviour in §10.7).
+So the receiver's entry point was exercised directly instead: `BootReceiver` calls
+`SyncScheduler.reconcile()`, and `MainActivity.reconcileOnLaunch` calls the same method once per
+process. Two cold starts — two processes, two reconciles — left exactly one `feed-sync-periodic`
+ENQUEUED, one live request and one system job after each.
 
-The boot *logic* remains covered by `twoBootsLeaveExactlyOnePeriodicRequest`,
-`bootSchedulesTheIntervalTheUserPicked`, `bootClampsAnIntervalBelowThePeriodicWorkFloor`,
+**What is therefore still unverified on this hardware:** that Android delivers `BOOT_COMPLETED` to
+`BootReceiver`, and that WorkManager reschedules its own work after a reboot. Both are OS behaviours
+and both need a device (or emulator) whose ROM keeps app data across a reboot; they are recorded for
+Stage 6's device matrix. The reconcile logic itself is covered by
+`twoBootsLeaveExactlyOnePeriodicRequest`, `bootSchedulesTheIntervalTheUserPicked`,
+`bootClampsAnIntervalBelowThePeriodicWorkFloor`,
 `bootNeverUsesBroadCancellationOnceTheScheduleIsReconciled` and
 `theFirstBootAfterAnUpgradeClearsLegacyWorkExactlyOnce`.
 
-**To close it elsewhere:** a non-MIUI device or an emulator can run the boot reading directly —
-`adb shell am broadcast -a android.intent.action.BOOT_COMPLETED` still will not work, so it needs a real
-`adb reboot` and then a `dumpsys jobscheduler` read before opening the app.
+**A correction to an earlier version of this note:** it said the app had been left unlaunchable. That
+was the state during the failed install attempts, not the end state. With *Install via USB* enabled and
+one manual launch, the app came back up on the fixed build — empty state rendering, no crash, one live
+periodic request — and the data directory was recreated by that launch.
 
 ---
 
@@ -185,7 +191,7 @@ The boot *logic* remains covered by `twoBootsLeaveExactlyOnePeriodicRequest`,
 | Stage 3 commits | `34a7b5b` (cleanup/favorites), `f54499f` (results, status, migration, re-arm, trigger), `e7ece00` (device-found crash and preference-value fixes) |
 | Earlier Stage 3 commit | `23941cf` (scheduler scaffold) |
 | Docs | `a83781c` merges `main`'s Stage 0–2 record; `4cb54aa` and `975a74f` tick the Stage 3 boxes and record the device readings |
-| Device state left behind | `window_animation_scale` / `transition_animation_scale` / `animator_duration_scale` restored to `1.0`; aeroplane mode off; MIUI op 10021 left granted. **The app needs a reinstall to be usable again** — the last reboot removed its data directory, and "Install via USB" reverted with it, so `adb install` currently fails with `INSTALL_FAILED_USER_RESTRICTED` |
+| Device state left behind | `window_animation_scale` / `transition_animation_scale` / `animator_duration_scale` restored to `1.0`; aeroplane mode off; MIUI op 10021 left granted. The app **is installed and launchable** on the fixed build (`lastUpdateTime 2026-11-15 17:11:26`): it renders the empty state without a crash and holds one live `feed-sync-periodic` request |
 | Working tree | clean |
 
 Merging the branch into `main` is a separate decision and has not been made.
