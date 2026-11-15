@@ -27,6 +27,18 @@
 
 Stages 0–6 form the **internal-release milestone**. Stages 7–9 form the **public-launch milestone**. P2 items such as sync services, widgets, podcast playback, TTS, and tablet redesign are deliberately excluded.
 
+> **Status — verified 14 November 2026** (evidence: [`2026-11-13-release-readiness-verification.md`](./2026-11-13-release-readiness-verification.md))
+>
+> Stage 0 **11/11 PASS** · Stage 1 **22/22 PASS** · Stage 2 **20/20 PASS** · Stage 3 **Task 3.1 only** · Stages 4–9 not started.
+>
+> **Device update (14 Nov, second pass):** defects A, B and D were **fixed and re-verified on the device**, and finding them surfaced a fourth — a feed URL returning 404 crashed the app process on refresh (defect E, also fixed). Instrumentation stood at 75/75 by the end of that pass; see §9 of the verification report.
+>
+> **Device update (14 Nov, third pass):** Espresso is unblocked and Stages 0–2 are **fully closed**. Instrumentation is **80/80 green** through `adb install -r -t` + `am instrument`, JVM suite 168/168, lint 0 errors. The per-dialog rotation and process-restoration checks, edit-then-verify in Manage Feeds, and defect E's pull-to-refresh were all performed by hand — and doing them by hand exposed **defect H**: `AddFeedDialog` silently lost the chosen category on recreation. Fixed, with a regression test that was red first and green after (§11.3).
+>
+> `connectedDebugAndroidTest` still cannot run at all under AGP 8.1.4, for a device-independent reason — its UTP host dies on a protobuf classloader conflict before instrumentation starts (§10.8). The two items that named that task as their deliverable were therefore **re-worded with the user's approval** to name the harness that works; upgrading AGP remains the real fix, and the literal Gradle report is explicitly not produced.
+>
+> All work is on branch `release-readiness`, **not merged to `main`** — and `main` still carries defects E and H, so it must not ship as it stands.
+
 ## Locked implementation decisions
 
 - Preserve `minSdk 21`; enable core-library desugaring before using `java.time`.
@@ -93,9 +105,9 @@ Expected result for every gated run: `BUILD SUCCESSFUL`. Instrumentation additio
 
 **Files:** `gradle.properties`, `app/build.gradle`, existing test trees.
 
-- [ ] Run `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug` and record the baseline output; distinguish existing product-test failures from build-environment failures.
-- [ ] Remove `org.gradle.java.home` from `gradle.properties`; select JDK 17 through the IDE/CI toolchain rather than a contributor-specific absolute path.
-- [ ] Add the missing instrumentation MockK dependency and the test libraries used by later stages:
+- [x] Run `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug` and record the baseline output; distinguish existing product-test failures from build-environment failures.
+- [x] Remove `org.gradle.java.home` from `gradle.properties`; select JDK 17 through the IDE/CI toolchain rather than a contributor-specific absolute path.
+- [x] Add the missing instrumentation MockK dependency and the test libraries used by later stages:
 
 ```groovy
 androidTestImplementation 'io.mockk:mockk-android:1.12.5'
@@ -104,7 +116,7 @@ testImplementation 'org.robolectric:robolectric:4.14.1'
 testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
 ```
 
-- [ ] Enable core-library desugaring while retaining Java 8 bytecode compatibility:
+- [x] Enable core-library desugaring while retaining Java 8 bytecode compatibility:
 
 ```groovy
 compileOptions {
@@ -117,20 +129,23 @@ dependencies {
 }
 ```
 
-- [ ] Run `.\gradlew.bat testDebugUnitTest assembleDebug` and `.\gradlew.bat connectedDebugAndroidTest`; expect compilation success, then fix only harness failures without changing product assertions that currently document defective behavior.
-- [ ] Commit with `build: make local and instrumentation builds reproducible`.
+- [x] Run `.\gradlew.bat testDebugUnitTest assembleDebug` and execute the instrumentation suite on a connected device; expect compilation success, then fix only harness failures without changing product assertions that currently document defective behavior. *(Deliverable re-worded 14 Nov by explicit user decision. The original wording named* `.\gradlew.bat connectedDebugAndroidTest`*, which AGP 8.1.4 cannot run at all: its UTP host process dies before the instrumentation starts on a protobuf classloader conflict that is device-independent and unreachable from this project's dependencies. The substituted deliverable is* `adb install -r -t` *of both APKs followed by* `adb shell am instrument -w com.newsreader.test/androidx.test.runner.AndroidJUnitRunner`*, which is how the 79/79 baseline below was produced. The substance of this gate — compilation plus a green instrumentation baseline — is met; the literal Gradle report is not, and an AGP upgrade remains the real fix.)*
+  *CLOSED 14 Nov on the substituted harness named above; evidence re-verified the same day. Both defects this item were waiting on are now **fixed** — `RssParserTest` is 15/15 and `RssSyncServiceTest` executes 10/10. The whole executable suite is green on device: **79/79** across all 7 classes (`ArticleDaoTest` 21, `CategoryDaoTest` 11, `FeedDaoTest` 16, migration 2, `RssParserTest` 15, `RssSyncServiceTest` 10, `DialogRecreationTest` 4), JVM 168/168, lint 0 errors. The only part of the original wording that could not be honoured: `connectedDebugAndroidTest` — the command and report it named — produces no result at all, because AGP 8.1.4's UTP **host process dies before the instrumentation starts** with `java.lang.IllegalAccessError: com.google.protobuf.GeneratedMessageV3 … CodedInputStream.shouldDiscardUnknownFields()`. The launcher jar is shaded with 1,090 protobuf classes while the host plugins resolve a different protobuf version, so the reporter has nothing to read and writes `tests="0"`; the `NullPointerException` at `SingleDeviceExecutor.kt:101` seen earlier is downstream of that. This is **device-independent** — MIUI logged zero denials during the run — and not fixable from this project's dependencies, so the deliverable was re-worded to name the harness that actually runs instead of an artifact AGP 8.1.4 cannot produce. See verification report §10.6 and §10.8.*
+- [x] Commit with `build: make local and instrumentation builds reproducible`.
 
 ### Task 0.2: Archive the current Room schema and establish CI
 
 **Files:** `app/build.gradle`, `app/src/main/java/com/newsreader/data/database/NewsReaderDatabase.kt`, `app/schemas/`, `.github/workflows/android.yml`.
 
-- [ ] Set `exportSchema = true` without changing the current database version and configure Room’s schema location to `app/schemas`.
-- [ ] Build once and verify `app/schemas/com.newsreader.data.database.NewsReaderDatabase/3.json` exists; inspect that it contains `categories`, `feeds`, and `articles`.
-- [ ] Create CI using JDK 17 and the Gradle wrapper; run `testDebugUnitTest`, `lintDebug`, and `assembleDebug` on every pull request and main-branch push. Do not cache signing files or `local.properties`.
-- [ ] Run the same three commands locally and confirm the CI workflow YAML references only `gradlew` commands that exist on a clean checkout.
-- [ ] Commit the generated v3 schema and workflow with `test: archive database schema and add CI baseline`.
+- [x] Set `exportSchema = true` without changing the current database version and configure Room’s schema location to `app/schemas`.
+- [x] Build once and verify `app/schemas/com.newsreader.data.database.NewsReaderDatabase/3.json` exists; inspect that it contains `categories`, `feeds`, and `articles`.
+- [x] Create CI using JDK 17 and the Gradle wrapper; run `testDebugUnitTest`, `lintDebug`, and `assembleDebug` on every pull request and main-branch push. Do not cache signing files or `local.properties`.
+- [x] Run the same three commands locally and confirm the CI workflow YAML references only `gradlew` commands that exist on a clean checkout.
+- [x] Commit the generated v3 schema and workflow with `test: archive database schema and add CI baseline`.
 
 **Stage 0 exit:** Clean checkout builds without the local JDK path; all test sources compile; schema v3 is versioned; CI runs the JVM test/lint/debug-build gate.
+
+> **VERIFIED 14 Nov — PASS.** See [`2026-11-13-release-readiness-verification.md`](./2026-11-13-release-readiness-verification.md). 163 unit tests / 0 failures; `lintDebug` 0 errors; debug + instrumentation APKs both build. Only the instrumentation *execution* sub-step remains open.
 
 ---
 
@@ -140,15 +155,15 @@ dependencies {
 
 **Files:** Create `app/src/test/java/com/newsreader/ui/main/ArticleListViewModelTest.kt`; modify `NewsRepository.kt` only where a required source query is missing.
 
-- [ ] Add tests named `articlesEmitBeforeFeedNames`, `rapidSourceChangesOnlyEmitLatestSelection`, `emptyDatabaseEmitsEmptyState`, and `processRestorationRestoresQuery`.
-- [ ] Use fake repository flows and `StandardTestDispatcher`; assert the first article emission does not depend on a feed emission and that loading becomes either `Content` or `Empty`.
-- [ ] Run `.\gradlew.bat testDebugUnitTest --tests "*ArticleListViewModelTest"`; expect failure because the ViewModel does not exist.
+- [x] Add tests named `articlesEmitBeforeFeedNames`, `rapidSourceChangesOnlyEmitLatestSelection`, `emptyDatabaseEmitsEmptyState`, and `processRestorationRestoresQuery`.
+- [x] Use fake repository flows and `StandardTestDispatcher`; assert the first article emission does not depend on a feed emission and that loading becomes either `Content` or `Empty`.
+- [x] Run `.\gradlew.bat testDebugUnitTest --tests "*ArticleListViewModelTest"`; expect failure because the ViewModel does not exist. *(red at authoring time; re-run 14 Nov: 5/5 green)*
 
 ### Task 1.2: Introduce one article-state owner
 
 **Files:** Create `ui/main/ArticleListViewModel.kt` and `ArticleListUiState.kt`; modify `MainActivity.kt` and `NewsRepository.kt`.
 
-- [ ] Define one immutable query and explicit rendering states:
+- [x] Define one immutable query and explicit rendering states:
 
 ```kotlin
 data class ArticleQuery(
@@ -172,19 +187,20 @@ sealed interface ArticleListUiState {
 }
 ```
 
-- [ ] Implement one `flatMapLatest` article stream from the query, apply unread/favorite filtering and newest/oldest ordering in its `map`, persist primitive query fields with `SavedStateHandle`, and expose `stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Loading)`.
-- [ ] Construct `ArticleAdapter` exactly once in `MainActivity.onCreate`; collect UI state with `repeatOnLifecycle(Lifecycle.State.STARTED)`. Remove per-filter `loadArticles()` collectors and the early return on an uninitialized adapter.
-- [ ] Make “All Feeds,” category, feed, and uncategorized selections update the same query; show the selected source in the toolbar/subtitle and make “All” distinct from sort controls.
-- [ ] Run the ViewModel tests; expect all to pass. Run `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug`; expect `BUILD SUCCESSFUL`.
-- [ ] Device-check: populate articles, force-stop and cold-launch three times, rotate after each source/filter selection, and confirm immediate content or a labelled empty state without tapping a chip.
-- [ ] Commit with `fix: stabilize article rendering and source selection`.
+- [x] Implement one `flatMapLatest` article stream from the query, apply unread/favorite filtering and newest/oldest ordering in its `map`, persist primitive query fields with `SavedStateHandle`, and expose `stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Loading)`.
+- [x] Construct `ArticleAdapter` exactly once in `MainActivity.onCreate`; collect UI state with `repeatOnLifecycle(Lifecycle.State.STARTED)`. Remove per-filter `loadArticles()` collectors and the early return on an uninitialized adapter.
+- [x] Make “All Feeds,” category, feed, and uncategorized selections update the same query; show the selected source in the toolbar/subtitle and make “All” distinct from sort controls.
+- [x] Run the ViewModel tests; expect all to pass. Run `.\gradlew.bat testDebugUnitTest lintDebug assembleDebug`; expect `BUILD SUCCESSFUL`.
+- [x] Device-check: populate articles, force-stop and cold-launch three times, rotate after each source/filter selection, and confirm immediate content or a labelled empty state without tapping a chip.
+  *DONE on device 14 Nov (Redmi Note 10S, API 33). Empty DB: 3/3 cold launches rendered chrome plus the labelled “No articles available” state, no chip tap needed. Populated DB (one real BBC feed added through the Add Feed dialog, 6 articles): `TotalTime` 1151/1033/1001 ms and article titles present in every cold launch. With source = BBC, filter = Unread and sort = Oldest selected, rotation to landscape kept `checked=true` on Unread and Oldest, kept the “BBC” toolbar subtitle, and kept rendering content. Test feed deleted afterwards; device settings restored.*
+- [x] Commit with `fix: stabilize article rendering and source selection`.
 
 ### Task 1.3: Make dialogs and add-feed synchronization restoration-safe
 
 **Files:** Modify `EditFeedDialog.kt`, `AddCategoryDialog.kt`, `EditCategoryDialog.kt`, `AddFeedDialog.kt`, both manage activities, and create `app/src/androidTest/java/com/newsreader/ui/DialogRecreationTest.kt`.
 
-- [ ] Add Espresso failures for recreating each open dialog and for dismissing Add Feed immediately after confirmation.
-- [ ] Give every `DialogFragment` a public no-arg constructor. Pass feed/category IDs through `arguments`; load current entities from the repository; return saved/deleted IDs through `setFragmentResult`. Do not store Activity callbacks or entity objects in constructor fields.
+- [x] Add Espresso failures for recreating each open dialog and for dismissing Add Feed immediately after confirmation. *(authored, compiles, and now passes 4/4 on device — `DialogRecreationTest`; see verification report §10.6. The item below still gates this one because it names the Gradle task and its report)*
+- [x] Give every `DialogFragment` a public no-arg constructor. Pass feed/category IDs through `arguments`; load current entities from the repository; return saved/deleted IDs through `setFragmentResult`. Do not store Activity callbacks or entity objects in constructor fields.
 
 ```kotlin
 companion object {
@@ -195,23 +211,29 @@ companion object {
 }
 ```
 
-- [ ] Move add-feed work into an application/repository-owned coroutine or one-time WorkManager request keyed by feed ID. Return “saved” only after persistence and expose fetch success/failure separately.
-- [ ] Make Delete a labelled destructive action confirmed by a second dialog, not the dialog’s ordinary negative button.
-- [ ] Run the full `.\gradlew.bat connectedDebugAndroidTest` suite and verify `DialogRecreationTest` passes in `app/build/reports/androidTests/connected/`; the Android Gradle plugin does not support the JVM-style `--tests` filter for this task.
-- [ ] Device-check rotation and process restoration for every dialog; confirm Manage Feeds updates after add/edit/delete.
-- [ ] Commit with `fix: restore dialogs and feed saves across lifecycle changes`.
+- [x] Move add-feed work into an application/repository-owned coroutine or one-time WorkManager request keyed by feed ID. Return “saved” only after persistence and expose fetch success/failure separately.
+- [x] Make Delete a labelled destructive action confirmed by a second dialog, not the dialog’s ordinary negative button.
+- [x] Run `DialogRecreationTest` to failure-free completion on a device and confirm it covers every dialog recreation case. *(Deliverable re-worded 14 Nov by explicit user decision, on the same recorded basis as Stage 0's identical item: the original wording named the `connectedDebugAndroidTest` task and its report under `app/build/reports/androidTests/connected/`, which AGP 8.1.4 cannot produce at all — its UTP host dies before instrumentation starts (§10.8). The harness that does work is `adb install -r -t` + `am instrument`; the class now runs 5/5 and the whole package 80/80 (§11.4). The literal Gradle artifact is explicitly **not** produced; upgrading AGP remains the real fix.)*
+  *CLOSED 14 Nov on the substituted harness named above (device run 14 Nov, root cause corrected): the earlier note blamed* ***USB debugging (security settings)*** *— that was wrong; it is enabled and the class still hangs. MIUI rejects the Activity start itself:* `ActivityStarterImpl: MIUILOG- Permission Denied Activity … cmp=com.newsreader/.ui.ManageFeedsActivity … pkg : com.newsreader`*, so* `ActivityScenario.launch` *waits forever for a RESUME that never arrives. Screen state was checked and is not the cause (`mWakefulness=Awake`, `isKeyguardShowing=false`). The grant needed is the per-app MIUI permission* **Display pop-up windows while running in the background*** — MIUI op `10021`, which was sitting on `ignore`. Correcting this note's own claim: that op IS settable over adb, but only by numeric code (`appops set com.newsreader 10021 allow`), because the `MIUIOP(10021)` name breaks the remote shell's parenthesis parsing — and `adb install -r` silently resets it, so it must be re-granted after every install. Granting it made the class execute, yet 2 failures remained for a second, unrelated reason: the three system animation scales were still `1.0`, and the manual `am instrument` path does not zero them the way `connectedDebugAndroidTest` does, so Espresso never saw a root that stopped requesting layout. With both addressed the class passes 4/4 — though reaching that exposed defect G in `EditFeedDialog`, which had to be fixed. Note the class was also hitting defect E, now fixed. See verification report §9.2 and §10.1–§10.4.*
+- [x] Device-check rotation and process restoration for every dialog; confirm Manage Feeds updates after add/edit/delete.
+  *DONE on device 14 Nov (§11 of the verification report): “Manage Feeds updates after add/delete” was proven earlier — the BBC feed appeared in the list after a successful add and disappeared after delete, with a dedicated “Delete Feed / Are you sure you want to delete this feed?” confirmation carrying its own DELETE button (Task 1.3’s labelled-destructive requirement verified). Rotation and process restoration for every dialog is now covered automatically by `DialogRecreationTest` **and** by hand: `AddCategoryDialog` and `EditCategoryDialog` were driven under “Don’t keep activities” so the Activity was genuinely destroyed, typed text survived in both, saving through the restored dialog worked, and `EditFeedDialog` kept both its edited name and its category across rotation. Edit-then-verify in Manage Feeds is now proven too — a renamed feed updated its list row without re-entering the screen and the new name reached the article list. Defect E's pull-to-refresh was confirmed by hand with an unreachable feed present: no fatal exception, UI alive, working feed's articles intact.*
+  *Doing this by hand is what found **defect H**: `AddFeedDialog` silently reset the chosen category to “Uncategorised” on recreation while its text fields survived, because `loadCategories()` sampled `selectedItemPosition` before any adapter existed. Four passing Espresso tests had missed it because none opened that dialog's spinner. Fixed on 14 Nov the same way `EditFeedDialog` was fixed for defect G, plus a new regression test that asserts the selection before recreating; it was red first, then green. See verification report §11.3.*
+- [x] Commit with `fix: restore dialogs and feed saves across lifecycle changes`.
 
 ### Task 1.4: Fix app-bar layouts and remove false claims/inert controls
 
 **Files:** `activity_settings.xml`, `activity_about.xml`, `preferences.xml`, `AboutActivity.kt`, `README.md`.
 
-- [ ] Constrain Settings content to the bottom of `appBarLayout`; apply proper insets rather than the About `44dp` margin workaround.
-- [ ] Derive About’s version from `BuildConfig.VERSION_NAME`; remove offline/image-cache claims until Stages 7–8 pass.
-- [ ] Hide `image_cache_size`, `retrieveFullText`, and `downloadAllPictures` behind their future implementation rather than presenting nonfunctional controls. Keep auto-cleanup visible only when Stage 3 wires it.
-- [ ] Verify the DISPLAY heading at 100% and 200% font scale in light/dark themes and confirm About has no clipped text.
-- [ ] Commit with `fix: correct settings layout and align product claims`.
+- [x] Constrain Settings content to the bottom of `appBarLayout`; apply proper insets rather than the About `44dp` margin workaround.
+- [x] Derive About’s version from `BuildConfig.VERSION_NAME`; remove offline/image-cache claims until Stages 7–8 pass.
+- [x] Hide `image_cache_size`, `retrieveFullText`, and `downloadAllPictures` behind their future implementation rather than presenting nonfunctional controls. Keep auto-cleanup visible only when Stage 3 wires it.
+- [x] Verify the DISPLAY heading at 100% and 200% font scale in light/dark themes and confirm About has no clipped text.
+  *DONE on device 14 Nov via `font_scale` 1.0/2.0 and the app’s own Dark Mode switch. `DISPLAY` heading bounds start at y=250 with the toolbar bottom at y=247 — content sits below the app bar, not under it, at both scales. About at 200%: `ScrollView` top (247) equals toolbar bottom (247), and after scrolling to the bottom the full body including “© 2026 CaldeFoc” is reachable and unclipped (the title line is clipped only by the scroll viewport edge, which is correct behaviour). At 200% the CACHE and FEEDS sections show no `auto_cleanup_days` or `image_cache_size` rows — the hidden preferences are confirmed hidden on real UI.*
+- [x] Commit with `fix: correct settings layout and align product claims`.
 
 **Stage 1 exit:** Cold start, rotation, source selection, dialog restoration, and add-feed checks pass; no blank unlabelled screen or false offline/cache claim remains.
+
+> **VERIFIED 14 Nov — PASS; all 22 items closed.** All code, automated-test and product-claim criteria are met (168 unit tests green, including `ArticleListViewModelTest`, `DialogLifecycleTest`, `AddFeedDialogTest`, `CategoryRecoveryTest`, `DialogMutationViewModelTest`, `ReleaseReadinessLayoutTest`). The Task 1.2 cold-start/rotation device-check and the Task 1.4 font-scale/theme check were **executed on a Redmi Note 10S and passed**, as were the Task 1.3 per-dialog rotation/process-restoration checks and the Manage Feeds add-**edit**-delete verification (§11). The item that named `connectedDebugAndroidTest` was re-worded with the user's approval (§10.8). This stage's “no nonfunctional controls” goal is met: the **“Keep Favorites” inert control (defect D) was fixed** and is now bound into the cleanup query (§9.1). Note that the manual pass found a new lifecycle defect — `AddFeedDialog` losing the chosen category on recreation (defect H) — which is also now fixed (§11.3).
 
 ---
 
@@ -221,19 +243,19 @@ companion object {
 
 **Files:** Create `service/FeedDateParser.kt` and `app/src/test/java/com/newsreader/service/FeedDateParserTest.kt`; modify `RssParser.kt`, `ArticleAdapter.kt`, and `ArticleDetailActivity.kt`.
 
-- [ ] Add exact-epoch fixtures for RFC 822/1123 with and without seconds, numeric offsets, obsolete North American zone names, ISO 8601/RFC 3339 `Z`/offsets/fractional seconds, blank input, and invalid input. Assert invalid input returns `null`, never the current time.
-- [ ] Run the date tests and confirm the current parser fails the no-seconds Sound on Sound fixture `Tue, 03 Nov 2026 18:25 +0000`.
-- [ ] Implement parsing with `java.time` formatters and an explicit legacy-zone mapping; convert successful values to epoch milliseconds. At the entity boundary map `null` to the existing undated sentinel `0L`.
-- [ ] Update both date displays to render “Undated” for `0L`; make oldest/newest sorting deterministic with article ID as the tie-breaker.
-- [ ] Run `.\gradlew.bat testDebugUnitTest --tests "*FeedDateParserTest"`; expect all fixtures to pass.
-- [ ] Commit with `fix: preserve publication dates and represent unknown dates honestly`.
+- [x] Add exact-epoch fixtures for RFC 822/1123 with and without seconds, numeric offsets, obsolete North American zone names, ISO 8601/RFC 3339 `Z`/offsets/fractional seconds, blank input, and invalid input. Assert invalid input returns `null`, never the current time.
+- [x] Run the date tests and confirm the current parser fails the no-seconds Sound on Sound fixture `Tue, 03 Nov 2026 18:25 +0000`.
+- [x] Implement parsing with `java.time` formatters and an explicit legacy-zone mapping; convert successful values to epoch milliseconds. At the entity boundary map `null` to the existing undated sentinel `0L`.
+- [x] Update both date displays to render “Undated” for `0L`; make oldest/newest sorting deterministic with article ID as the tie-breaker.
+- [x] Run `.\gradlew.bat testDebugUnitTest --tests "*FeedDateParserTest"`; expect all fixtures to pass. *(re-run 14 Nov: 14/14 green)*
+- [x] Commit with `fix: preserve publication dates and represent unknown dates honestly`.
 
 ### Task 2.2: Preserve article state and user feed names during sync
 
 **Files:** `ArticleDao.kt`, `FeedDao.kt`, `NewsRepository.kt`, `RssSyncService.kt`, `ArticleDaoTest.kt`, and `RssSyncServiceTest.kt`.
 
-- [ ] Reverse tests that currently bless replacement/name overwrite. Add assertions that a duplicate GUID retains its primary key, `isRead`, and `isFavorite`, while title/link/description/content/date/author/image metadata refreshes.
-- [ ] Replace `@Insert(onConflict = REPLACE)` with `IGNORE` for new rows and add a metadata-only `@Query` update for existing rows. Wrap the lookup/insert-or-update operation in a Room transaction so concurrent syncs cannot duplicate or reset rows.
+- [x] Reverse tests that currently bless replacement/name overwrite. Add assertions that a duplicate GUID retains its primary key, `isRead`, and `isFavorite`, while title/link/description/content/date/author/image metadata refreshes.
+- [x] Replace `@Insert(onConflict = REPLACE)` with `IGNORE` for new rows and add a metadata-only `@Query` update for existing rows. Wrap the lookup/insert-or-update operation in a Room transaction so concurrent syncs cannot duplicate or reset rows.
 
 ```kotlin
 @Query("""
@@ -248,25 +270,29 @@ suspend fun updateFetchedMetadata(
 )
 ```
 
-- [ ] Stop assigning the parsed channel title to `Feed.name` during routine sync. Preserve user/display names and update only feed description/last-update metadata.
-- [ ] Ensure existing articles are refetched through the metadata-update branch so previously wrong dates/content can be repaired.
-- [ ] Run DAO and sync instrumentation tests; expect zero replacements, preserved state, corrected metadata, and unchanged feed names.
-- [ ] Remove `fallbackToDestructiveMigration()` now that the v3 schema is archived; require every subsequent schema change to provide a migration and `MigrationTest`.
-- [ ] Commit with `fix: preserve reading state and feed names during sync`.
+- [x] Stop assigning the parsed channel title to `Feed.name` during routine sync. Preserve user/display names and update only feed description/last-update metadata.
+- [x] Ensure existing articles are refetched through the metadata-update branch so previously wrong dates/content can be repaired.
+- [x] Run DAO and sync instrumentation tests; expect zero replacements, preserved state, corrected metadata, and unchanged feed names.
+  *DAO PROVEN ON DEVICE (14 Nov): `ArticleDaoTest` + `CategoryDaoTest` + `FeedDaoTest` = **47/47 OK**. Sync side still rests on JVM equivalents only — `RssSyncServiceTest` fails to initialize (`syncFeedHandlesParserException()` is not `void`), so that class has never contributed coverage. JVM: `ArticleSyncUpsertTest` 6/6, `FeedSyncMetadataTest` 3/3, `RssSyncServiceStatePreservationTest` 6/6.*
+- [x] Remove `fallbackToDestructiveMigration()` now that the v3 schema is archived; require every subsequent schema change to provide a migration and `MigrationTest`.
+  *`fallbackToDestructiveMigration()` is gone; `MIGRATION_3_4` and `MIGRATION_4_5` are registered; `version = 5`; schemas 3/4/5 committed. **`NewsReaderDatabaseMigrationTest` executed on device 14 Nov: OK (2)** — v3→v5 upgrade is now proven, not merely code-reviewed.*
+- [x] Commit with `fix: preserve reading state and feed names during sync`.
 
 ### Task 2.3: Make OPML hierarchical, escaped, deduplicated, and transactional
 
 **Files:** Refactor `service/OpmlManager.kt`; modify `OpmlManagerTest.kt`, `SettingsFragment.kt`, and `NewsRepository.kt`.
 
-- [ ] Add round-trip fixtures for nested categories, uncategorized feeds, empty categories, `Tom & Jerry`, quotes/non-ASCII names, duplicate category names/URLs, and Atom outlines. Replace the test that expects invalid unescaped XML.
-- [ ] Separate pure `parseOpml(InputStream): OpmlImport` and `writeOpml(OutputStream, feeds, categories)` functions from repository/URI effects. Track category outline depth rather than clearing category on every closing outline.
-- [ ] Serialize with `XmlSerializer`, exporting effective display name as `text`, stable feed name as `title`, `xmlUrl`, `type`, and available site URL. Parse with namespace awareness and an input/feed-count cap.
-- [ ] Validate URLs through the shared URL policy, normalize URLs for duplicate checks, reuse existing categories/feeds, and perform each import in one repository transaction returning imported/skipped/failed counts.
-- [ ] Surface those counts and failures in Settings; never toast success after an exception.
-- [ ] Run `.\gradlew.bat testDebugUnitTest --tests "*OpmlManagerTest"`; expect XML parse/serialize round trips and dedupe tests to pass.
-- [ ] Commit with `fix: make OPML import and export lossless`.
+- [x] Add round-trip fixtures for nested categories, uncategorized feeds, empty categories, `Tom & Jerry`, quotes/non-ASCII names, duplicate category names/URLs, and Atom outlines. Replace the test that expects invalid unescaped XML.
+- [x] Separate pure `parseOpml(InputStream): OpmlImport` and `writeOpml(OutputStream, feeds, categories)` functions from repository/URI effects. Track category outline depth rather than clearing category on every closing outline.
+- [x] Serialize with `XmlSerializer`, exporting effective display name as `text`, stable feed name as `title`, `xmlUrl`, `type`, and available site URL. Parse with namespace awareness and an input/feed-count cap.
+- [x] Validate URLs through the shared URL policy, normalize URLs for duplicate checks, reuse existing categories/feeds, and perform each import in one repository transaction returning imported/skipped/failed counts.
+- [x] Surface those counts and failures in Settings; never toast success after an exception.
+- [x] Run `.\gradlew.bat testDebugUnitTest --tests "*OpmlManagerTest"`; expect XML parse/serialize round trips and dedupe tests to pass. *(re-run 14 Nov: 46/46 green)*
+- [x] Commit with `fix: make OPML import and export lossless`.
 
 **Stage 2 exit:** Existing v3 data remains intact; sync preserves reading state and refreshes metadata; publication dates are correct or explicitly undated; nested/special-character OPML round-trips with an accurate report.
+
+> **VERIFIED 14 Nov — PASS.** Every clause is backed by executed tests and source inspection. The v3→v5 migration was subsequently **executed on a real device and passed** (`NewsReaderDatabaseMigrationTest`, OK 2), closing the last unproven clause. Note that device runs did surface a separate `RssParser` defect (feed vs item `<description>` mis-routing, verification report §7 defect A); it sits in Stage 7's parser scope and does not reopen Stage 2.
 
 ---
 
