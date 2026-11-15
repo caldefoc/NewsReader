@@ -23,8 +23,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # No `android-actions/setup-android` step: the windows-latest image already ships the Android SDK
+      # with ANDROID_HOME set and the platform/build-tools this project needs. The action used to be
+      # here and calls `sdkmanager tools`, a package that no longer exists in the repository, so it
+      # failed with `Warning: Failed to find package 'tools'` and killed the job before checkout even
+      # mattered. This workflow had never actually run: GitHub's main was still at the initial commit.
+      - name: Show the SDK this job will use
+        shell: pwsh
+        run: |
+          Write-Host "ANDROID_HOME=$env:ANDROID_HOME"
+          Write-Host "ANDROID_SDK_ROOT=$env:ANDROID_SDK_ROOT"
+          Get-ChildItem "$env:ANDROID_HOME\platforms" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
 
       - name: Run unit tests
         run: .\gradlew.bat testDebugUnitTest
