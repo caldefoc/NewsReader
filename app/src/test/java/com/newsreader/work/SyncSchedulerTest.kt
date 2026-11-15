@@ -5,13 +5,19 @@ import android.content.Intent
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.workDataOf
 import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.receiver.BootReceiver
+import com.newsreader.service.EXTRA_SYNC_TRIGGER
 import com.newsreader.service.RssSyncWorker
+import com.newsreader.service.SyncTrigger
+import kotlinx.coroutines.runBlocking
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -163,8 +169,7 @@ class SyncSchedulerTest {
         scheduler.reconcile()
 
         assertEquals(1, periodicWork().size)
-        val scheduled = workManager
-            .getWorkInfosForUniqueWork(SyncScheduler.SCHEDULED_WORK_NAME).get()
+        val scheduled = liveScheduled()
         assertEquals(1, scheduled.size)
         assertNotEquals(periodicWork().single().id, scheduled.single().id)
     }
@@ -177,11 +182,97 @@ class SyncSchedulerTest {
 
         scheduler.reconcile()
 
-        val scheduled = workManager
-            .getWorkInfosForUniqueWork(SyncScheduler.SCHEDULED_WORK_NAME).get()
-            .filter { it.state != WorkInfo.State.CANCELLED }
-        assertTrue(scheduled.isEmpty())
+        assertTrue(liveScheduled().isEmpty())
         assertEquals(1, periodicWork().size)
+    }
+
+    // --- re-arming the scheduled run -------------------------------------------------------
+
+    /**
+     * The scheduled update is a one-time request, so without a re-arm the user's chosen time fires once
+     * and never again unless something else happens to reconcile. `rearmScheduled` was written for this
+     * but had no caller and no test before; the worker now calls it after a scheduled run finishes.
+     */
+    @Test
+    fun rearmScheduledArmsAnOccurrenceWhenNoneIsPending() {
+        prefs.edit().putInt("scheduled_hour", 3).putInt("scheduled_minute", 30).apply()
+
+        scheduler.rearmScheduled()
+
+        assertEquals(1, liveScheduled().size)
+    }
+
+    @Test
+    fun rearmingTheSameOccurrenceTwiceLeavesExactlyOneRequest() {
+        prefs.edit().putInt("scheduled_hour", 3).putInt("scheduled_minute", 30).apply()
+
+        scheduler.rearmScheduled()
+        val firstId = liveScheduled().single().id
+        scheduler.rearmScheduled()
+
+        // KEEP against the occurrence-specific name: the same target instant must not stack.
+        assertEquals(1, liveScheduled().size)
+        assertEquals(firstId, liveScheduled().single().id)
+    }
+
+    @Test
+    fun rearmScheduledArmsTheNextRunAfterTheLastOneHasBeenConsumed() {
+        prefs.edit().putInt("scheduled_hour", 3).putInt("scheduled_minute", 30).apply()
+        scheduler.reconcile()
+        assertEquals(1, liveScheduled().size)
+
+        // What WorkManager leaves behind once the occurrence has run.
+        workManager.cancelAllWorkByTag(SyncScheduler.SCHEDULED_WORK_TAG)
+        assertTrue(liveScheduled().isEmpty())
+
+        scheduler.rearmScheduled()
+
+        assertEquals(1, liveScheduled().size)
+    }
+
+    @Test
+    fun rearmScheduledDoesNothingWhenAutoUpdateIsOff() {
+        prefs.edit()
+            .putBoolean("auto_update", false)
+            .putInt("scheduled_hour", 3)
+            .putInt("scheduled_minute", 30)
+            .apply()
+
+        scheduler.rearmScheduled()
+
+        assertTrue("a disabled schedule must not re-arm itself", liveScheduled().isEmpty())
+    }
+
+    /**
+     * The join between the two halves: the worker reads `SCHEDULED` off its input data and arms the next
+     * occurrence when it finishes. Without this the re-arm code would still be unreachable in production,
+     * which is exactly what the audit found.
+     */
+    @Test
+    fun aFinishedScheduledRunArmsItsOwnSuccessor() = runBlocking {
+        prefs.edit().putInt("scheduled_hour", 3).putInt("scheduled_minute", 30).apply()
+        val worker = TestListenableWorkerBuilder<RssSyncWorker>(context)
+            .setInputData(workDataOf(EXTRA_SYNC_TRIGGER to SyncTrigger.SCHEDULED.name))
+            .build()
+
+        val result = worker.doWork()
+
+        // Robolectric reports no connection, so the fetch defers without touching the database.
+        assertTrue("expected success, was $result", result is ListenableWorker.Result.Success)
+        assertEquals("the finished run must arm the next one", 1, liveScheduled().size)
+    }
+
+    /** A run triggered any other way must never create a scheduled occurrence. */
+    @Test
+    fun aFinishedManualRunDoesNotArmAScheduledOccurrence() = runBlocking {
+        prefs.edit().putInt("scheduled_hour", 3).putInt("scheduled_minute", 30).apply()
+        val worker = TestListenableWorkerBuilder<RssSyncWorker>(context)
+            .setInputData(workDataOf(EXTRA_SYNC_TRIGGER to SyncTrigger.MANUAL.name))
+            .build()
+
+        worker.doWork()
+
+        assertTrue(liveScheduled().isEmpty())
     }
 
     @Test
@@ -354,6 +445,13 @@ class SyncSchedulerTest {
 
     private fun liveCleanup(): List<WorkInfo> = live(workManager
         .getWorkInfosForUniqueWork(CleanupWorker.DAILY_WORK_NAME).get())
+
+    /**
+     * Scheduled occurrences each carry their own unique name (it embeds the target instant, which is what
+     * lets the worker re-arm without cancelling itself), so they are found by tag instead.
+     */
+    private fun liveScheduled(): List<WorkInfo> =
+        live(workManager.getWorkInfosByTag(SyncScheduler.SCHEDULED_WORK_TAG).get())
 
     /**
      * Cancelling or replacing a request leaves its row behind in a terminal state. Only a request that

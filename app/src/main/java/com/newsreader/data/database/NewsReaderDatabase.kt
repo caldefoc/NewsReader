@@ -15,7 +15,7 @@ import com.newsreader.data.model.Feed
 
 @Database(
     entities = [Category::class, Feed::class, Article::class],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class NewsReaderDatabase : RoomDatabase() {
@@ -44,6 +44,27 @@ abstract class NewsReaderDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds the two sync-status columns. `lastSyncAttemptTime` needs `NOT NULL DEFAULT 0` because
+         * SQLite will not add a NOT NULL column to a table that already has rows without one, and the
+         * default is what backfills every existing feed to "never attempted".
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE feeds ADD COLUMN lastSyncAttemptTime INTEGER NOT NULL DEFAULT 0"
+                )
+                database.execSQL("ALTER TABLE feeds ADD COLUMN lastSyncError TEXT")
+            }
+        }
+
+        /**
+         * The single list the database builder installs. Tests upgrade a real v5 file through this same
+         * array, so a migration that exists but was never registered - which would crash every existing
+         * install on upgrade - cannot pass as covered.
+         */
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+
         @Volatile
         private var INSTANCE: NewsReaderDatabase? = null
         
@@ -54,7 +75,7 @@ abstract class NewsReaderDatabase : RoomDatabase() {
                     NewsReaderDatabase::class.java,
                     "newsreader_database"
                 )
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(*MIGRATIONS)
                 .build()
                 INSTANCE = instance
                 instance

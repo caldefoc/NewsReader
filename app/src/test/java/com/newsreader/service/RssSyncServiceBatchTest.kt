@@ -11,6 +11,7 @@ import com.newsreader.data.model.Feed
 import com.newsreader.data.repository.NewsRepository
 import io.mockk.Runs
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -29,8 +30,8 @@ import java.io.IOException
 /**
  * A single unreachable feed used to abort the loop and rethrow straight away, so every feed listed
  * after it was skipped for that pass. The rethrow also escaped into MainActivity's unguarded
- * `lifecycleScope.launch`, which took the process down. The batch has to stay intact while the
- * IOException still surfaces, because RssSyncWorker turns it into `Result.retry()`.
+ * `lifecycleScope.launch`, which took the process down. The batch stays intact and the network failure
+ * is reported inside the result, which is what RssSyncWorker now turns into `Result.retry()`.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = NewsReaderApplication::class)
@@ -56,23 +57,22 @@ class RssSyncServiceBatchTest {
         val repository = mockk<NewsRepository>()
         coEvery { repository.getAllFeedsSync() } returns listOf(broken, healthy)
         coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
+        coEvery { repository.updateFeedSyncMetadata(any(), any(), any()) } just Runs
+        coEvery { repository.recordFeedSyncFailure(any(), any(), any()) } just Runs
 
         val syncedUrls = mutableListOf<String>()
         val parser = mockk<RssParser>()
         coEvery { parser.parseFeed(broken.url, broken.id) } throws IOException("404 Not Found")
         coEvery { parser.parseFeed(healthy.url, healthy.id) } coAnswers {
             syncedUrls.add(firstArg<String>())
-            Pair(null, emptyList())
+            Pair(
+                Feed(name = "Healthy channel", url = healthy.url, description = "Fetched"),
+                emptyList()
+            )
         }
 
-        val original = RssSyncService.parser
-        RssSyncService.parser = parser
-        val failure = try {
-            runCatching {
-                runBlocking { RssSyncService.syncAllFeeds(onlineContext(), repository) }
-            }.exceptionOrNull()
-        } finally {
-            RssSyncService.parser = original
+        val result = withParser(parser) {
+            runBlocking { RssSyncService.syncAllFeeds(onlineContext(), repository) }
         }
 
         assertEquals(
@@ -80,10 +80,50 @@ class RssSyncServiceBatchTest {
             listOf(healthy.url),
             syncedUrls
         )
-        assertTrue(
-            "the network failure must still reach RssSyncWorker's Result.retry() path, was: $failure",
-            failure is IOException
+        assertEquals(
+            "a network failure must still be reported as retryable, was: ${result.failures}",
+            listOf(broken.id),
+            result.transientFailures.map { it.feedId }
         )
+        assertTrue(result.hasTransientFailures)
+        assertEquals(
+            "the feed that did answer must not be reported as broken as well",
+            emptyList<Long>(),
+            result.permanentFailures.map { it.feedId }
+        )
+        assertEquals(2, result.feedsAttempted)
+        // Recording is the batch's job, not the primitive's, so exactly the one failed feed is stamped.
+        coVerify(exactly = 1) { repository.recordFeedSyncFailure(broken.id, any(), "404 Not Found") }
+        coVerify(exactly = 0) { repository.recordFeedSyncFailure(healthy.id, any(), any()) }
+    }
+
+    @Test
+    fun anUnusableDocumentIsReportedAsPermanentAndNotRetryable() {
+        val broken = Feed(id = 3L, name = "Html page", url = "https://example.com/not-a-feed")
+        val repository = mockk<NewsRepository>()
+        coEvery { repository.getAllFeedsSync() } returns listOf(broken)
+        coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
+        coEvery { repository.recordFeedSyncFailure(any(), any(), any()) } just Runs
+        val parser = mockk<RssParser>()
+        coEvery { parser.parseFeed(broken.url, broken.id) } returns Pair(null, emptyList())
+
+        val result = withParser(parser) {
+            runBlocking { RssSyncService.syncAllFeeds(onlineContext(), repository) }
+        }
+
+        assertEquals(emptyList<Long>(), result.transientFailures.map { it.feedId })
+        assertEquals(listOf(broken.id), result.permanentFailures.map { it.feedId })
+        assertEquals("Html page: No readable feed document at this address", result.userVisibleError)
+    }
+
+    private fun withParser(parser: RssParser, block: () -> SyncResult): SyncResult {
+        val original = RssSyncService.parser
+        RssSyncService.parser = parser
+        try {
+            return block()
+        } finally {
+            RssSyncService.parser = original
+        }
     }
 
     private fun onlineContext(): Context {

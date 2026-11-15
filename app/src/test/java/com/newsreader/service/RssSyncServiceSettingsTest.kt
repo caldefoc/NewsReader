@@ -17,6 +17,7 @@ import io.mockk.mockk
 import io.mockk.unmockkAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -56,37 +57,41 @@ class RssSyncServiceSettingsTest {
     @Test
     fun wifiOnlySwitchStopsSyncWhenTheDeviceIsOnCellular() {
         defaultPrefs.edit().putBoolean("wifi_only", true).apply()
-        val synced = runSyncOnCellular()
+        val result = runSyncOnCellular()
 
-        assertFalse("wifi_only is stored in the default file, so cellular sync must be skipped", synced)
+        assertFalse(
+            "wifi_only is stored in the default file, so cellular sync must be skipped",
+            result.feedsAttempted > 0
+        )
+        assertEquals(DeferredReason.WIFI_ONLY_RESTRICTED, result.deferredReason)
     }
 
     @Test
     fun cellularSyncStillRunsWhileWifiOnlyIsOff() {
         defaultPrefs.edit().putBoolean("wifi_only", false).apply()
-        val synced = runSyncOnCellular()
+        val result = runSyncOnCellular()
 
-        assertTrue("wifi_only off must keep the normal cellular sync", synced)
+        assertEquals("wifi_only off must keep the normal cellular sync", 1, result.feedsAttempted)
+        // A deferral is a policy decision, not a failure: it must never be mistaken for one, because
+        // RssSyncWorker would otherwise retry a connection the user has no way of changing.
+        assertEquals(null, result.deferredReason)
     }
 
-    private fun runSyncOnCellular(): Boolean {
+    private fun runSyncOnCellular(): SyncResult {
         val feed = Feed(id = 1L, name = "Cellular feed", url = "https://example.com/feed.xml")
         val repository = mockk<NewsRepository>()
         coEvery { repository.getAllFeedsSync() } returns listOf(feed)
-        var parsed = false
+        coEvery { repository.updateFeedLastUpdate(any(), any()) } returns Unit
+        coEvery { repository.recordFeedSyncFailure(any(), any(), any()) } returns Unit
         val parser = mockk<RssParser>()
-        coEvery { parser.parseFeed(any(), any()) } coAnswers {
-            parsed = true
-            Pair(null, emptyList())
-        }
+        coEvery { parser.parseFeed(any(), any()) } returns Pair(null, emptyList())
         val original = RssSyncService.parser
         RssSyncService.parser = parser
-        try {
+        return try {
             runBlocking { RssSyncService.syncAllFeeds(settingsContext(), repository) }
         } finally {
             RssSyncService.parser = original
         }
-        return parsed
     }
 
     private fun settingsContext(): Context {

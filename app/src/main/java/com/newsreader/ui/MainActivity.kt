@@ -27,13 +27,12 @@ import com.newsreader.ui.adapter.ArticleAdapter
 import com.newsreader.ui.main.ArticleListUiState
 import com.newsreader.ui.main.ArticleListViewModel
 import com.newsreader.ui.main.ArticleQuery
+import com.newsreader.service.SyncTrigger
 import com.newsreader.work.SyncScheduler
-import com.newsreader.work.SyncTrigger
 import com.newsreader.work.UpdateOnStartGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
     private lateinit var articleAdapter: ArticleAdapter
@@ -230,27 +229,67 @@ class MainActivity : AppCompatActivity() {
                         feedMap[feed.id] = feed.getEffectiveDisplayName()
                     }
                     articleAdapter.notifyDataSetChanged()
+                    renderSyncStatus(feeds)
                 }
             }
         }
 
         swipeRefreshLayout.setOnRefreshListener {
             lifecycleScope.launch {
-                // syncAllFeeds rethrows network failures so WorkManager can retry them. On this call
-                // path an escaping exception would reach the main thread and kill the process, and the
-                // spinner would never stop.
+                // Failures now come back as a SyncResult instead of an exception. Nothing here may be
+                // allowed to reach the main thread uncaught, and the spinner has to stop either way.
                 try {
-                    RssSyncService.syncAllFeeds(this@MainActivity, repository)
+                    val result = RssSyncService.syncAllFeeds(this@MainActivity, repository, SyncTrigger.MANUAL)
+                    if (result.userVisibleError != null || result.wasDeferred) {
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            result.userVisibleError
+                                ?: "No connection available, syncing was skipped",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (error: IOException) {
-                    android.util.Log.e("MainActivity", "Refresh failed", error)
-                    android.widget.Toast.makeText(this@MainActivity, "Refresh failed: check your connection", android.widget.Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    android.util.Log.e("MainActivity", "Refresh crashed", error)
+                    android.widget.Toast.makeText(this@MainActivity, "Refresh failed", android.widget.Toast.LENGTH_SHORT).show()
                 } finally {
                     swipeRefreshLayout.isRefreshing = false
                 }
             }
         }
+    }
+
+    /**
+     * One honest line about syncing. It prefers a failure over a timestamp because a stale "updated 3
+     * hours ago" next to a feed that has been erroring since then is actively misleading.
+     */
+    private fun renderSyncStatus(feeds: List<com.newsreader.data.model.Feed>) {
+        val status = findViewById<TextView>(R.id.syncStatusText)
+        val failing = feeds.count { !it.lastSyncError.isNullOrBlank() }
+        status.text = when {
+            failing > 0 -> {
+                val first = feeds.first { !it.lastSyncError.isNullOrBlank() }
+                if (failing == 1) {
+                    "${first.getEffectiveDisplayName()}: ${first.lastSyncError}"
+                } else {
+                    "$failing feeds could not be synced. See Manage Feeds."
+                }
+            }
+            else -> {
+                val lastSuccess = feeds.maxOf { it.lastUpdateTime }
+                if (lastSuccess <= 0L) {
+                    null
+                } else {
+                    "Updated " + android.text.format.DateUtils.getRelativeTimeSpanString(
+                        lastSuccess,
+                        System.currentTimeMillis(),
+                        android.text.format.DateUtils.MINUTE_IN_MILLIS
+                    )
+                }
+            }
+        }
+        status.visibility = if (status.text.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
     private fun setupFeedCategorySpinner() {
@@ -464,15 +503,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * The overflow equivalent of the pull-to-refresh gesture. Both run the fetch inline under
+     * [SyncTrigger.MANUAL] rather than enqueueing work: the user is looking at the screen, so the result
+     * belongs to this coroutine, and neither path touches the periodic schedule — which is the property
+     * the scheduler exists to guarantee.
+     */
     private fun refreshFeeds() {
         lifecycleScope.launch {
             try {
-                RssSyncService.syncAllFeeds(this@MainActivity, repository)
+                val result = RssSyncService.syncAllFeeds(this@MainActivity, repository, SyncTrigger.MANUAL)
+                if (result.userVisibleError != null || result.wasDeferred) {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        result.userVisibleError ?: "No connection available, syncing was skipped",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: IOException) {
-                android.util.Log.e("MainActivity", "Refresh failed", error)
-                android.widget.Toast.makeText(this@MainActivity, "Refresh failed: check your connection", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                android.util.Log.e("MainActivity", "Refresh crashed", error)
+                android.widget.Toast.makeText(this@MainActivity, "Refresh failed", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }

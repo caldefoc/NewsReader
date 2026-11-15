@@ -12,7 +12,7 @@ import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
-import io.mockk.mockkConstructor
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
 import io.mockk.verify
@@ -39,21 +39,28 @@ import java.io.IOException
 class RssSyncWorkerTest {
 
     private lateinit var application: NewsReaderApplication
+    private lateinit var parser: RssParser
 
     @Before
     fun setUp() {
         application = ApplicationProvider.getApplicationContext()
-        mockkConstructor(RssParser::class)
+        // The service holds one long-lived parser instance, so the stub has to be attached to that very
+        // object. Injecting it is what keeps this class independent of which other test class happened
+        // to load RssSyncService first in this JVM; constructor mocking silently stopped applying once
+        // another class had touched the singleton, and the parse stubs below never fired.
+        parser = mockk()
+        RssSyncService.parser = parser
     }
 
     @After
     fun tearDown() {
         unmockkAll()
+        RssSyncService.parser = RssParser()
     }
 
     @Test
     fun transientIoRetriesWithoutDuplicatingInsertedFeed() = runBlocking {
-        coEvery { anyConstructed<RssParser>().parseFeed(any(), any()) } throws IOException("offline")
+        coEvery { parser.parseFeed(any(), any()) } throws IOException("offline")
         val feed = Feed(name = "Saved once", url = "https://example.com/shared.xml")
         val request = RssSyncWorker.createAddFeedRequest(feed)
 
@@ -70,7 +77,7 @@ class RssSyncWorkerTest {
 
     @Test
     fun permanentParseFailureStillReturnsInsertedFeedId() = runBlocking {
-        coEvery { anyConstructed<RssParser>().parseFeed(any(), any()) } returns Pair(null, emptyList())
+        coEvery { parser.parseFeed(any(), any()) } returns Pair(null, emptyList())
         val request = RssSyncWorker.createAddFeedRequest(
             Feed(name = "Saved before fetch", url = "https://example.com/invalid.xml")
         )
@@ -86,7 +93,7 @@ class RssSyncWorkerTest {
     fun editsMadeWhileParsingIsBlockedSurviveSyncCompletion() = runBlocking {
         val parsingStarted = CompletableDeferred<Unit>()
         val finishParsing = CompletableDeferred<Unit>()
-        coEvery { anyConstructed<RssParser>().parseFeed(any(), any()) } coAnswers {
+        coEvery { parser.parseFeed(any(), any()) } coAnswers {
             parsingStarted.complete(Unit)
             finishParsing.await()
             Pair(
@@ -153,7 +160,7 @@ class RssSyncWorkerTest {
                 isFavorite = true
             )
         )
-        coEvery { anyConstructed<RssParser>().parseFeed(any(), any()) } returns Pair(
+        coEvery { parser.parseFeed(any(), any()) } returns Pair(
             Feed(
                 name = "Fetched name",
                 url = "https://example.com/worker.xml",

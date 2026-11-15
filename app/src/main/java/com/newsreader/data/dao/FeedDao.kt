@@ -47,12 +47,18 @@ interface FeedDao {
      * Routine sync metadata refresh. `name` and `displayName` are user-owned and are deliberately
      * absent from the SET list: the channel title inside an RSS document is not the name the user
      * saved, so no sync may overwrite it.
+     *
+     * Reaching this statement is itself proof the feed fetched, so it also stamps the attempt time and
+     * clears any earlier error. A feed that recovered yesterday but fails today must show today's
+     * failure, not the stale one.
      */
     @Query(
         """
         UPDATE feeds
         SET description = :description,
-            lastUpdateTime = :lastUpdateTime
+            lastUpdateTime = :lastUpdateTime,
+            lastSyncAttemptTime = :lastUpdateTime,
+            lastSyncError = NULL
         WHERE id = :feedId
         """
     )
@@ -61,10 +67,30 @@ interface FeedDao {
         description: String,
         lastUpdateTime: Long
     )
+
+    /**
+     * Records why an attempt failed without touching `lastUpdateTime`. The two columns answer
+     * different questions — "when did this feed last give me articles" and "what went wrong last
+     * time" — and overwriting the first with the second would make a broken feed look freshly updated.
+     */
+    @Query(
+        """
+        UPDATE feeds
+        SET lastSyncAttemptTime = :attemptTime,
+            lastSyncError = :error
+        WHERE id = :feedId
+        """
+    )
+    suspend fun recordSyncFailure(feedId: Long, attemptTime: Long, error: String)
     
     @Delete
     suspend fun deleteFeed(feed: Feed)
     
+    /**
+     * The server answered but the document had no readable channel. `lastUpdateTime` still moves,
+     * because the feed did respond; the reason no articles arrived is carried separately by
+     * [recordSyncFailure], which is why this statement must not clear it.
+     */
     @Query("UPDATE feeds SET lastUpdateTime = :time WHERE id = :feedId")
     suspend fun updateLastUpdateTime(feedId: Long, time: Long)
 }

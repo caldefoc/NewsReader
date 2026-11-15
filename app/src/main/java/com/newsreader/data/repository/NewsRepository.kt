@@ -52,6 +52,8 @@ class NewsRepository(
         description: String,
         lastUpdateTime: Long
     ) = feedDao.updateSyncMetadata(feedId, description, lastUpdateTime)
+    suspend fun recordFeedSyncFailure(feedId: Long, attemptTime: Long, error: String) =
+        feedDao.recordSyncFailure(feedId, attemptTime, error)
     suspend fun deleteFeed(feed: Feed) = feedDao.deleteFeed(feed)
     suspend fun updateFeedLastUpdate(feedId: Long, time: Long) = feedDao.updateLastUpdateTime(feedId, time)
     

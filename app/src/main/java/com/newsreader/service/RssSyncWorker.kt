@@ -5,6 +5,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
@@ -14,82 +15,139 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.newsreader.NewsReaderApplication
 import com.newsreader.data.model.Feed
+// The worker drives the scheduler's re-arm, so this edge points service -> work. It is the mirror of
+// work -> service at SyncScheduler, kept because the alternative — a listener registered at app start —
+// needs a process-wide coroutine scope, which is exactly what Application.onCreate cannot safely own.
+import com.newsreader.work.SyncScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.net.MalformedURLException
 import java.util.UUID
 
+/**
+ * Turns one sync run into a WorkManager verdict.
+ *
+ * The mapping is the entire reason [SyncResult] exists: a transient failure has to reach
+ * `Result.retry()` or the feed is simply lost until the next interval, while a permanent one must reach
+ * `Result.failure()` with the reason attached, because retrying a saved URL that cannot be parsed
+ * forever is worse than telling the user once.
+ */
 class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        var savedFeedId = NO_FEED_ID
-        return@withContext try {
+        val trigger = triggerOf(inputData)
+        val result = try {
             val app = applicationContext as NewsReaderApplication
             val operationId = inputData.getString(EXTRA_OPERATION_ID)
-            if (operationId != null) {
+            val feedId = if (operationId != null) {
                 val feed = addedFeed(inputData, operationId)
-                savedFeedId = app.repository.insertFeedForAddRequest(feed)
-                setProgress(workDataOf(EXTRA_FEED_ID to savedFeedId))
-            } else {
-                savedFeedId = inputData.getLong(EXTRA_FEED_ID, NO_FEED_ID)
-            }
-
-            if (savedFeedId != NO_FEED_ID) {
-                when (syncNewFeed(app, savedFeedId)) {
-                    is Result.Success -> Result.success(outputData(savedFeedId))
-                    else -> Result.failure(outputData(savedFeedId))
+                app.repository.insertFeedForAddRequest(feed).also {
+                    setProgress(workDataOf(EXTRA_FEED_ID to it))
                 }
             } else {
-                RssSyncService.syncAllFeeds(applicationContext, app.repository)
-                Result.success()
+                inputData.getLong(EXTRA_FEED_ID, NO_FEED_ID)
             }
+
+            if (feedId != NO_FEED_ID) syncOneFeed(app, feedId) else syncEveryFeed(app, trigger)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: MalformedURLException) {
-            Result.failure(outputData(savedFeedId))
-        } catch (error: IOException) {
-            Result.retry()
         } catch (error: Exception) {
-            Result.failure(outputData(savedFeedId))
+            // Anything still unclassified is a bug, not a feed problem. It is reported as permanent so
+            // that WorkManager stops rather than retrying something it will never fix.
+            Result.failure(errorOutput(savedFeedId(), error.message ?: "Unexpected sync failure"))
         }
+
+        // The scheduled run is a one-time request, so it has to arm its own successor or the user's
+        // chosen time fires exactly once in the app's lifetime. This runs after the fetch has finished,
+        // and cannot cancel itself: the successor is enqueued under an occurrence-specific name.
+        if (trigger == SyncTrigger.SCHEDULED) {
+            SyncScheduler(applicationContext).rearmScheduled()
+        }
+        result
     }
 
-    private suspend fun syncNewFeed(app: NewsReaderApplication, feedId: Long): Result {
+    private suspend fun syncOneFeed(app: NewsReaderApplication, feedId: Long): Result {
         val repository = app.repository
-        val feed = repository.getFeedById(feedId) ?: return Result.failure()
-        val (parsedFeed, articles) = RssParser().parseFeed(feed.url, feed.id)
-        if (parsedFeed == null) return Result.failure()
+        val feed = repository.getFeedById(feedId)
+            ?: return Result.failure(workDataOf(EXTRA_FEED_ID to feedId))
 
-        repository.updateFeedSyncMetadata(
-            feedId = feed.id,
-            description = parsedFeed.description,
-            lastUpdateTime = System.currentTimeMillis()
-        )
-        var newArticleCount = 0
-        articles.forEach { article ->
-            // The same state-preserving path the routine sync uses. A plain lookup + insert here would
-            // REPLACE a row that a concurrent refresh of this feed just wrote, resetting the id and
-            // the reading state the user owns.
-            if (repository.upsertArticleFromFetch(article) > 0L) {
-                newArticleCount++
-            }
-        }
-        // updateFeedSyncMetadata above already stamped lastUpdateTime, so no second write is needed.
-        if (newArticleCount > 0) {
-            NotificationService.showNotification(
-                applicationContext,
-                "New Articles",
-                "$newArticleCount new article(s) from ${feed.name}",
-                newArticleCount
+        return when (val outcome = RssSyncService.syncFeed(feed, repository, applicationContext)) {
+            is FeedSyncOutcome.Synced -> Result.success(
+                workDataOf(
+                    EXTRA_FEED_ID to feedId,
+                    EXTRA_ARTICLES_INSERTED to outcome.insertedArticleIds.size
+                )
             )
+            is FeedSyncOutcome.Failed -> reportFailure(feedId, outcome.failure)
         }
-        return Result.success()
     }
+
+    private suspend fun syncEveryFeed(app: NewsReaderApplication, trigger: SyncTrigger): Result =
+        verdictFor(RssSyncService.syncAllFeeds(applicationContext, app.repository, trigger))
+
+    private suspend fun reportFailure(feedId: Long, failure: FeedSyncFailure): Result {
+        RssSyncService.recordSyncFailure(
+            (applicationContext as NewsReaderApplication).repository,
+            failure
+        )
+        return when (failure.kind) {
+            FeedSyncFailure.Kind.TRANSIENT -> Result.retry()
+            FeedSyncFailure.Kind.PERMANENT -> Result.failure(errorOutput(feedId, failure.message))
+        }
+    }
+
+    /** The feed the user is waiting on, kept so a failure can still be traced back to the row it made. */
+    private fun savedFeedId(): Long = inputData.getLong(EXTRA_FEED_ID, NO_FEED_ID)
+
+    private fun errorOutput(feedId: Long, message: String): Data =
+        if (feedId == NO_FEED_ID) {
+            workDataOf(EXTRA_ERROR_MESSAGE to message)
+        } else {
+            workDataOf(EXTRA_FEED_ID to feedId, EXTRA_ERROR_MESSAGE to message)
+        }
 
     companion object {
+        /**
+         * Reads the trigger the scheduler stamped on the request.
+         *
+         * A missing or unrecognised value falls back to [SyncTrigger.PERIODIC] rather than throwing: the
+         * work still needs to run, and of the two possible misreadings "this was a background run" is
+         * the safer one — it is the case that keeps quiet, whereas calling it manual would suppress the
+         * background notification once Stage 4 depends on this.
+         */
+        internal fun triggerOf(data: Data): SyncTrigger {
+            val name = data.getString(EXTRA_SYNC_TRIGGER) ?: return SyncTrigger.PERIODIC
+            return runCatching { SyncTrigger.valueOf(name) }.getOrDefault(SyncTrigger.PERIODIC)
+        }
+
+        /**
+         * The verdict table for a whole-app sync, kept free of worker state so every branch can be
+         * asserted directly instead of by engineering a device into the right connectivity.
+         */
+        internal fun verdictFor(result: SyncResult): ListenableWorker.Result = when {
+            // A policy deferral is not a failure: retrying cannot change which network the user is on,
+            // and on Wi-Fi-only settings this would loop until the schedule expired.
+            result.wasDeferred -> Result.success(
+                workDataOf(EXTRA_DEFERRED to result.deferredReason!!.name)
+            )
+            // A retryable feed outranks a hopeless one, because returning failure here would discard the
+            // retry WorkManager still owes the feed that might come back.
+            result.hasTransientFailures -> Result.retry()
+            result.permanentFailures.isNotEmpty() -> Result.failure(
+                workDataOf(
+                    EXTRA_ARTICLES_INSERTED to result.insertedArticleIds.size,
+                    EXTRA_ERROR_MESSAGE to result.userVisibleError.orEmpty()
+                )
+            )
+            else -> Result.success(
+                workDataOf(EXTRA_ARTICLES_INSERTED to result.insertedArticleIds.size)
+            )
+        }
+
         internal const val EXTRA_FEED_ID = "feed_id"
         internal const val EXTRA_OPERATION_ID = "add_operation_id"
+        const val EXTRA_ARTICLES_INSERTED = "articles_inserted"
+        const val EXTRA_ERROR_MESSAGE = "sync_error_message"
+        const val EXTRA_DEFERRED = "sync_deferred_reason"
         const val ADD_FEED_WORK_TAG = "add_feed"
         private const val EXTRA_NAME = "feed_name"
         private const val EXTRA_DISPLAY_NAME = "feed_display_name"
@@ -111,6 +169,7 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 .setInputData(
                     workDataOf(
                         EXTRA_OPERATION_ID to requestId.toString(),
+                        EXTRA_SYNC_TRIGGER to SyncTrigger.FEED_ADDED.name,
                         EXTRA_NAME to feed.name,
                         EXTRA_DISPLAY_NAME to feed.displayName,
                         EXTRA_URL to feed.url,
@@ -155,8 +214,5 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 addRequestId = operationId
             )
         }
-
-        private fun outputData(feedId: Long): Data =
-            if (feedId == NO_FEED_ID) Data.EMPTY else workDataOf(EXTRA_FEED_ID to feedId)
     }
 }

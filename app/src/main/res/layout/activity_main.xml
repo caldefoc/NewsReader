@@ -112,6 +112,22 @@
 
             </com.google.android.material.chip.ChipGroup>
 
+            <!-- Sync status lives here rather than only in a toast: a background failure that happened
+                 while the app was closed is still worth showing when the user opens it. -->
+            <TextView
+                android:id="@+id/syncStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="4dp"
+                android:textSize="13sp"
+                android:textColor="?android:attr/textColorSecondary"
+                android:visibility="gone"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/filterChipGroup" />
+
             <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
                 android:id="@+id/swipeRefreshLayout"
                 android:layout_width="match_parent"
@@ -119,7 +135,7 @@
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/filterChipGroup">
+                app:layout_constraintTop_toBottomOf="@+id/syncStatusText">
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/articlesRecyclerView"

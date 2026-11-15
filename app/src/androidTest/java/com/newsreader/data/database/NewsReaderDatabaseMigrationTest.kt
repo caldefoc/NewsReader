@@ -168,6 +168,47 @@ class NewsReaderDatabaseMigrationTest {
         }
     }
 
+    /**
+     * The unit-level 5 -> 6 test runs the migration against a real v5 file, but only
+     * `runMigrationsAndValidate` compares the resulting table against the schema Room expects, which is
+     * what catches a `@ColumnInfo(defaultValue)` that disagrees with the ALTER statement. Kept here
+     * because MigrationTestHelper needs instrumentation.
+     */
+    @Test
+    fun migrate5To6AddsSyncStatusAndBackfillsExistingRows() {
+        helper.createDatabase(TEST_DATABASE_NAME, 5).apply {
+            execSQL("INSERT INTO categories (id, name, `order`) VALUES (7, 'Technology', 3)")
+            execSQL(
+                "INSERT INTO feeds " +
+                    "(id, name, url, displayName, categoryId, isFavorite, retrieveFullText, " +
+                    "downloadAllPictures, wifiOnly, lastUpdateTime, description, addRequestId) " +
+                    "VALUES (11, 'Feed', 'https://example.com/feed.xml', 'Favorite feed', 7, " +
+                    "1, 1, 0, 1, 1234, 'Feed description', 'feed-request-11')"
+            )
+            close()
+        }
+
+        helper.runMigrationsAndValidate(
+            TEST_DATABASE_NAME,
+            6,
+            true,
+            NewsReaderDatabase.MIGRATION_5_6
+        ).apply {
+            query(
+                "SELECT id, name, lastUpdateTime, lastSyncAttemptTime, lastSyncError, addRequestId FROM feeds"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(11L, cursor.getLong(0))
+                assertEquals("Feed", cursor.getString(1))
+                assertEquals("the last successful update must be untouched", 1234L, cursor.getLong(2))
+                assertEquals("an existing row must read as never attempted", 0L, cursor.getLong(3))
+                assertNull(cursor.getString(4))
+                assertEquals("feed-request-11", cursor.getString(5))
+            }
+            close()
+        }
+    }
+
     private companion object {
         const val TEST_DATABASE_NAME = "newsreader-migration-test"
     }

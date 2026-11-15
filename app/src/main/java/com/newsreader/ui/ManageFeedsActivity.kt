@@ -143,6 +143,7 @@ class ManageFeedsActivity : AppCompatActivity() {
         inner class FeedViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             val title: TextView = view.findViewById(R.id.itemTitle)
             val subtitle: TextView = view.findViewById(R.id.itemSubtitle)
+            val status: TextView = view.findViewById(R.id.itemStatus)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): FeedViewHolder {
@@ -156,6 +157,19 @@ class ManageFeedsActivity : AppCompatActivity() {
             holder.title.text = feed.getEffectiveDisplayName()
             holder.subtitle.text = feed.url
             holder.subtitle.visibility = View.VISIBLE
+            // Saving a feed and fetching it are different achievements, so each row states which of the
+            // two last happened. A feed whose URL is unreachable still shows as saved, never as broken.
+            val error = feed.lastSyncError
+            holder.status.text = when {
+                !error.isNullOrBlank() -> "Save OK - last fetch failed: $error"
+                feed.lastUpdateTime > 0L -> "Fetched " + android.text.format.DateUtils.getRelativeTimeSpanString(
+                    feed.lastUpdateTime,
+                    System.currentTimeMillis(),
+                    android.text.format.DateUtils.MINUTE_IN_MILLIS
+                )
+                else -> "Never fetched"
+            }
+            holder.status.visibility = View.VISIBLE
             holder.itemView.setOnClickListener {
                 EditFeedDialog.newInstance(feed.id)
                     .show(supportFragmentManager, "edit_feed")

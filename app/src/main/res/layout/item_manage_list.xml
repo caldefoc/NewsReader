@@ -25,4 +25,15 @@
         android:layout_marginTop="2dp"
         android:visibility="gone" />
 
+    <!-- Separate from the subtitle because the two answer different questions: the subtitle is what the
+         user typed, this is what the last fetch actually did. -->
+    <TextView
+        android:id="@+id/itemStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="13sp"
+        android:textColor="?android:attr/textColorSecondary"
+        android:layout_marginTop="2dp"
+        android:visibility="gone" />
+
 </LinearLayout>

@@ -15,6 +15,7 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
@@ -44,11 +45,11 @@ class RssSyncServiceStatePreservationTest {
         unmockkAll()
     }
 
-    private fun withParser(parser: RssParser, block: () -> Unit) {
+    private fun withParser(parser: RssParser, block: () -> FeedSyncOutcome): FeedSyncOutcome {
         val original = RssSyncService.parser
         RssSyncService.parser = parser
         try {
-            block()
+            return block()
         } finally {
             RssSyncService.parser = original
         }
@@ -183,15 +184,41 @@ class RssSyncServiceStatePreservationTest {
     }
 
     @Test
-    fun syncFeedPropagatesTransientIoFromTheParser() {
+    fun syncFeedReportsTransientIoFromTheParser() {
         val parser = mockk<RssParser>()
         coEvery { parser.parseFeed(feed.url, feed.id) } throws IOException("timeout")
         val repository = stubbedRepository()
 
-        withParser(parser) {
-            assertThrows(IOException::class.java) {
-                runBlocking { RssSyncService.syncFeed(feed, repository, mockk<Context>()) }
-            }
+        val outcome = withParser(parser) {
+            runBlocking { RssSyncService.syncFeed(feed, repository, mockk<Context>()) }
         }
+
+        // Reported rather than thrown: the batch behind this feed still has to run, and the caller needs
+        // the TRANSIENT marker to decide retry, which an exception type could not express.
+        val failure = (outcome as FeedSyncOutcome.Failed).failure
+        assertEquals(FeedSyncFailure.Kind.TRANSIENT, failure.kind)
+        assertEquals(feed.id, failure.feedId)
+        assertEquals("timeout", failure.message)
+    }
+
+    @Test
+    fun syncFeedReportsNewArticleRowIdsRatherThanACount() {
+        val articles = listOf(
+            Article(feedId = 1L, title = "New", link = "https://example.com/n", guid = "g-new"),
+            // A repaired guid returns a non-positive marker, so it must not appear as inserted.
+            Article(feedId = 1L, title = "Known", link = "https://example.com/k", guid = "g-known")
+        )
+        val parser = mockk<RssParser>()
+        coEvery { parser.parseFeed(feed.url, feed.id) } returns Pair(
+            Feed(name = "Channel", url = feed.url, description = "Desc"),
+            articles
+        )
+        val repository = stubbedRepository(41L, -1L)
+
+        val outcome = withParser(parser) {
+            runBlocking { RssSyncService.syncFeed(feed, repository, mockk<Context>()) }
+        }
+
+        assertEquals(listOf(41L), (outcome as FeedSyncOutcome.Synced).insertedArticleIds)
     }
 }

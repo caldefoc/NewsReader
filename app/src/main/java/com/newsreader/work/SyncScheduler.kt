@@ -15,24 +15,13 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.newsreader.data.prefs.SettingsRepository
+import com.newsreader.service.EXTRA_SYNC_TRIGGER
 import com.newsreader.service.RssSyncWorker
+import com.newsreader.service.SyncTrigger
 import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
-
-/**
- * Why a sync run was asked for. The trigger travels with the work so the worker can tell a retryable
- * background failure from one the user is watching for, and so a startup or manual run can never be
- * mistaken for the periodic schedule.
- */
-enum class SyncTrigger {
-    MANUAL,
-    PERIODIC,
-    SCHEDULED,
-    STARTUP,
-    FEED_ADDED
-}
 
 /**
  * The single owner of background sync scheduling.
@@ -72,15 +61,7 @@ class SyncScheduler(
             periodicRequest()
         )
 
-        if (settings.scheduledTimeSet) {
-            workManager.enqueueUniqueWork(
-                SCHEDULED_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                scheduledRequest()
-            )
-        } else {
-            workManager.cancelUniqueWork(SCHEDULED_WORK_NAME)
-        }
+        reconcileScheduled()
     }
 
     /**
@@ -107,21 +88,56 @@ class SyncScheduler(
 
     /**
      * Re-arms the approximate scheduled-time run after it has fired. WorkManager has no daily-at-a-
-     * clock-time primitive that survives a reboot on its own, so the request carries its own successor
-     * rather than pretending the schedule is durable.
+     * clock-time primitive that survives a reboot on its own, so each occurrence arms its own successor
+     * instead of pretending the schedule is durable.
+     *
+     * Safe to call from inside the running request precisely because the successor is enqueued under a
+     * name that carries its target instant: the currently running work owns a different unique name, so
+     * this cannot cancel the run that is calling it.
      */
     fun rearmScheduled() {
         if (!settings.autoUpdateEnabled || !settings.scheduledTimeSet) return
+        armNextScheduled()
+    }
+
+    /**
+     * Replaces whatever occurrence is pending with one for the current settings.
+     *
+     * Cancelling by tag rather than by name is what allows each occurrence to keep its own unique name.
+     * It also makes a changed time safe: the old occurrence is cleared here before the new one is armed,
+     * so editing the time cannot leave the user with two daily runs.
+     */
+    private fun reconcileScheduled() {
+        workManager.cancelAllWorkByTag(SCHEDULED_WORK_TAG)
+        if (settings.scheduledTimeSet) armNextScheduled()
+    }
+
+    /**
+     * Arms the next occurrence at the user's chosen clock time.
+     *
+     * The name carries the target instant so that arming the same occurrence twice — two reconciles, or
+     * a launch landing at the same moment as a re-arm — collapses to one request under `KEEP`, while a
+     * *different* instant is genuinely a different request.
+     */
+    private fun armNextScheduled() {
+        val now = System.currentTimeMillis()
+        val delay = nextScheduledDelayMillis(
+            hour = settings.scheduledHour,
+            minute = settings.scheduledMinute,
+            nowMillis = now
+        )
         workManager.enqueueUniqueWork(
-            SCHEDULED_WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
-            scheduledRequest()
+            "$SCHEDULED_WORK_NAME-${now + delay}",
+            ExistingWorkPolicy.KEEP,
+            scheduledRequest(delay)
         )
     }
 
     fun cancel() {
         workManager.cancelUniqueWork(PERIODIC_WORK_NAME)
-        workManager.cancelUniqueWork(SCHEDULED_WORK_NAME)
+        // By tag, not by name: each scheduled occurrence owns its own unique name, so a single name no
+        // longer identifies the schedule.
+        workManager.cancelAllWorkByTag(SCHEDULED_WORK_TAG)
     }
 
     /**
@@ -174,16 +190,9 @@ class SyncScheduler(
             .addTag(PERIODIC_WORK_TAG)
             .build()
 
-    private fun scheduledRequest(): OneTimeWorkRequest =
+    private fun scheduledRequest(delayMillis: Long): OneTimeWorkRequest =
         OneTimeWorkRequestBuilder<RssSyncWorker>()
-            .setInitialDelay(
-                nextScheduledDelayMillis(
-                    hour = settings.scheduledHour,
-                    minute = settings.scheduledMinute,
-                    nowMillis = System.currentTimeMillis()
-                ),
-                TimeUnit.MILLISECONDS
-            )
+            .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
             .setInputData(inputData(SyncTrigger.SCHEDULED))
             .setConstraints(networkConstraints())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_DELAY_MILLIS, TimeUnit.MILLISECONDS)
@@ -214,7 +223,7 @@ class SyncScheduler(
         .build()
 
     private fun inputData(trigger: SyncTrigger): Data =
-        workDataOf(EXTRA_TRIGGER to trigger.name)
+        workDataOf(EXTRA_SYNC_TRIGGER to trigger.name)
 
     private fun workNameFor(trigger: SyncTrigger): String = when (trigger) {
         SyncTrigger.MANUAL -> MANUAL_WORK_NAME
@@ -244,8 +253,6 @@ class SyncScheduler(
         const val SCHEDULED_WORK_TAG = "feed-sync-scheduled"
         const val STARTUP_WORK_TAG = "feed-sync-startup"
         const val MANUAL_WORK_TAG = "feed-sync-manual"
-
-        const val EXTRA_TRIGGER = "sync_trigger"
 
         /** WorkManager rejects a periodic interval below this, which would drop the schedule entirely. */
         const val MIN_PERIODIC_INTERVAL_MILLIS = 15L * 60L * 1000L

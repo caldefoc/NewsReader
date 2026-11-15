@@ -1,5 +1,6 @@
 package com.newsreader.data.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -33,7 +34,20 @@ data class Feed(
     val wifiOnly: Boolean = false,
     val lastUpdateTime: Long = 0,
     val description: String = "",
-    val addRequestId: String? = null
+    val addRequestId: String? = null,
+    /**
+     * When a fetch was last attempted, whether or not it worked. Deliberately separate from
+     * [lastUpdateTime], which only ever moves on a successful fetch — together they let the UI say
+     * "last updated 2 hours ago, failing since then" instead of going quiet.
+     *
+     * The SQL default is declared so the schema Room validates matches the `NOT NULL DEFAULT 0` the
+     * 5 -> 6 migration has to use; SQLite refuses a NOT NULL column without a default on a populated
+     * table, and a Kotlin default is not a SQL default.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val lastSyncAttemptTime: Long = 0,
+    /** Concise reason the most recent attempt failed, null while it has never failed since the last success. */
+    val lastSyncError: String? = null
 ) {
     /**
      * Returns the display name if set, otherwise falls back to the full name
