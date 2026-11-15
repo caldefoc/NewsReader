@@ -29,7 +29,9 @@ Stages 0–6 form the **internal-release milestone**. Stages 7–9 form the **pu
 
 > **Status — verified 14 November 2026** (evidence: [`2026-11-13-release-readiness-verification.md`](./2026-11-13-release-readiness-verification.md))
 >
-> Stage 0 **11/11 PASS** · Stage 1 **22/22 PASS** · Stage 2 **20/20 PASS** · Stage 3 **Task 3.1 only** · Stages 4–9 not started.
+> Stage 0 **11/11 PASS** · Stage 1 **22/22 PASS** · Stage 2 **20/20 PASS** · Stage 3 **18/19** — one device evidence step outstanding · Stages 4–9 not started.
+>
+> **Stage 3 update (15 Nov):** tasks 3.1–3.3 are complete in code and covered by tests — **229 JVM tests, 0 failures**, `lintDebug` and `assembleDebug` green. Closing the stage required fixing four things the 14 Nov audit found in the code rather than in the commits: `rearmScheduled()` had no caller, so a scheduled run fired once and never again; `SyncTrigger` was written onto every request but read by nothing, and `MANUAL` had no production call site; `CleanupWorker` had no test; and a Stage 1 assertion still demanded that `auto_cleanup_days` be hidden, which was the single red test in the suite. The one item left open is the `adb shell dumpsys jobscheduler` inspection, because no device or emulator is attached — see [`2026-11-13-release-readiness-stage3-status.md`](./2026-11-13-release-readiness-stage3-status.md).
 >
 > **Device update (14 Nov, second pass):** defects A, B and D were **fixed and re-verified on the device**, and finding them surfaced a fourth — a feed URL returning 404 crashed the app process on refresh (defect E, also fixed). Instrumentation stood at 75/75 by the end of that pass; see §9 of the verification report.
 >
@@ -302,8 +304,10 @@ suspend fun updateFetchedMetadata(
 
 **Files:** Create `data/prefs/SettingsRepository.kt` and `app/src/test/java/com/newsreader/data/prefs/SettingsRepositoryTest.kt`; modify `SettingsFragment.kt`, `RssSyncService.kt`, `NotificationService.kt`, and `BootReceiver.kt`.
 
-- [ ] Write Robolectric tests proving each value written through default shared preferences is observed by the repository, especially string `update_interval`, booleans, scheduled hour/minute, cleanup days, and `keep_favorites`.
-- [ ] Implement a single default-preferences wrapper; parse interval strings with `toLongOrNull`, fall back to 3,600,000 ms, and clamp periodic intervals to at least 15 minutes. No consumer may call `getSharedPreferences("settings", Context.MODE_PRIVATE)`.
+- [x] Write Robolectric tests proving each value written through default shared preferences is observed by the repository, especially string `update_interval`, booleans, scheduled hour/minute, cleanup days, and `keep_favorites`.
+  *`SettingsRepositoryTest` 14/14. `everyValueWrittenToTheDefaultFileIsObserved` writes all thirteen keys into the real default file and reads each back through the repository, including `scheduled_hour`/`scheduled_minute` and `keep_favorites`.*
+- [x] Implement a single default-preferences wrapper; parse interval strings with `toLongOrNull`, fall back to 3,600,000 ms, and clamp periodic intervals to at least 15 minutes. No consumer may call `getSharedPreferences("settings", Context.MODE_PRIVATE)`.
+  *`SettingsRepository.kt:15-17` (`coerceAtLeast(MIN_INTERVAL_MILLIS)` = 15 min), `:93-95`. Clamp and parse-failure pinned by `intervalBelowThePeriodicFloorIsClampedToFifteenMinutes` and `unparseableIntervalFallsBackToOneHour`. Grep across `app/src/main` finds exactly one call, the migration at `:107`.*
 
 ```kotlin
 val updateIntervalMillis: Long
@@ -313,31 +317,46 @@ val updateIntervalMillis: Long
         ?: 3_600_000L
 ```
 
-- [ ] Copy any non-default values from the legacy `settings` file once, using the correct destination types, then mark migration complete. This avoids both lost values and `ClassCastException`.
-- [ ] Give every ListPreference a real default and summary; verify “Not set” no longer appears.
-- [ ] Run settings tests and grep for `getSharedPreferences("settings"`; expected source result is zero consumers outside the one-time migration.
-- [ ] Commit with `fix: unify settings behind a typed repository`.
+- [x] Copy any non-default values from the legacy `settings` file once, using the correct destination types, then mark migration complete. This avoids both lost values and `ClassCastException`.
+  *`migrateLegacy`/`migrateFrom` (`:104-128`); a legacy `Long` interval is re-typed to the `String` the ListPreference owns. Called first in `NewsReaderApplication.onCreate`, before `setDefaultValues`, so a default cannot mask a user value. Five tests cover types, don't-overwrite, run-once, ignored keys, and the real file.*
+- [x] Give every ListPreference a real default and summary; verify “Not set” no longer appears.
+  *All three declare a `defaultValue` and a `summaryProvider` (`SettingsFragment.kt:47-75`). `everyListPreferenceDefaultRendersItsEntryLabel` asserts the shipped label renders, not “Not set”; `theEntryLabelsUnderTestAreTheShippedResources` keeps the test's table honest against `R.array.*`.*
+- [x] Run settings tests and grep for `getSharedPreferences("settings"`; expected source result is zero consumers outside the one-time migration.
+  *14/14 green (15 Nov re-run); grep result as above — zero consumers outside the migration.*
+- [x] Commit with `fix: unify settings behind a typed repository`.
+  *`368ce5b`.*
 
 ### Task 3.2: Make sync return results and scheduling idempotent
 
 **Files:** Create `work/SyncScheduler.kt` and `app/src/test/java/com/newsreader/work/SyncSchedulerTest.kt`; modify `RssSyncWorker.kt`, `RssSyncService.kt`, `NewsReaderApplication.kt`, `SettingsFragment.kt`, `BootReceiver.kt`, `Feed.kt`, `FeedDao.kt`, `NewsReaderDatabase.kt`, `ManageFeedsActivity.kt`, `AndroidManifest.xml`, and the database migration tests.
 
-- [ ] Add scheduler tests for disabled auto-update, enabled periodic work, interval changes, two reconciliations, two boots, update-on-start, scheduled daily work, and cancellation. Assert at most one enabled periodic request and one scheduled-time request.
-- [ ] Introduce `SyncTrigger.MANUAL`, `PERIODIC`, `SCHEDULED`, `STARTUP`, and `FEED_ADDED`, plus a structured result containing inserted articles, transient failures, and permanent feed failures. Propagate transient failure to `Result.retry()` with exponential backoff; return failure details for permanent errors instead of swallowing everything.
-- [ ] Add consumed `lastSyncAttemptTime`/`lastSyncError` feed columns in a tested schema migration. Show last successful update and a concise main-screen sync error; expose per-feed errors in Manage Feeds and distinguish “saved” from “fetched successfully.”
-- [ ] Route every scheduling decision through `SyncScheduler.reconcile()` using `enqueueUniquePeriodicWork("feed-sync-periodic", UPDATE, request)` and network constraints. Use a uniquely named self-rearming one-time request for approximate scheduled-time updates.
-- [ ] Reconcile on Application first launch, preference changes, and retained boot handling. Add tags to all app-owned work. Because v1 has only `RssSyncWorker` and its legacy requests have no queryable class/tag, perform one upgrade-only `WorkManager.cancelAllWork()` before enqueueing any new workers, guarded by a persisted `work_reconciled_v2` flag; never use broad cancellation after cleanup/download workers exist.
-- [ ] Enforce global/per-feed Wi-Fi policy in the sync service as well as background constraints; document whether unmetered Ethernet is accepted by the user-facing label.
-- [ ] Implement update-on-start with a once-per-process gate, and manual refresh with `SyncTrigger.MANUAL` so neither creates duplicate periodic work.
+- [x] Add scheduler tests for disabled auto-update, enabled periodic work, interval changes, two reconciliations, two boots, update-on-start, scheduled daily work, and cancellation. Assert at most one enabled periodic request and one scheduled-time request.
+  *`SyncSchedulerTest` 25/25. Uniqueness is asserted as `size == 1` against a real (test) WorkManager database, and `twoReconcilesLeaveExactlyOnePeriodicRequest` additionally proves the *same request id* survives — i.e. `UPDATE`, not replace. Two scheduled-time requests cannot coexist: `rearmingTheSameOccurrenceTwiceLeavesExactlyOneRequest`.*
+- [x] Introduce `SyncTrigger.MANUAL`, `PERIODIC`, `SCHEDULED`, `STARTUP`, and `FEED_ADDED`, plus a structured result containing inserted articles, transient failures, and permanent feed failures. Propagate transient failure to `Result.retry()` with exponential backoff; return failure details for permanent errors instead of swallowing everything.
+  *`service/SyncTrigger.kt` (moved beside `SyncResult` so the dependency points one way) and `service/SyncResult.kt`. `RssSyncWorker.verdictFor` maps the result: retry outranks failure, a policy deferral is a success. `BackoffPolicy.EXPONENTIAL`, 10 min, on every request. Tests: `SyncResultTest` 6, `RssSyncWorkerSyncResultTest` 12.*
+- [x] Add consumed `lastSyncAttemptTime`/`lastSyncError` feed columns in a tested schema migration. Show last successful update and a concise main-screen sync error; expose per-feed errors in Manage Feeds and distinguish “saved” from “fetched successfully.”
+  *`MIGRATION_5_6` + schema `6.json`; `NewsReaderDatabaseMigration5To6Test` 3/3 including a negative control proving an unregistered migration refuses to open rather than recreating the table. `FeedSyncStatusTest` 5/5 pins the two columns to different questions. UI: `MainActivity.renderSyncStatus` prefers a failure over a timestamp; `ManageFeedsActivity` renders “Save OK - last fetch failed: …” / “Fetched …” / “Never fetched”.*
+- [x] Route every scheduling decision through `SyncScheduler.reconcile()` using `enqueueUniquePeriodicWork("feed-sync-periodic", UPDATE, request)` and network constraints. Use a uniquely named self-rearming one-time request for approximate scheduled-time updates.
+  *Reconcile/unique name/`UPDATE`/constraints at `SyncScheduler.kt:56-73, 226-230`. The scheduled occurrence is enqueued under a name carrying its target instant, and `RssSyncWorker` calls `rearmScheduled()` when a `SCHEDULED` run finishes — safe because the successor's unique name differs from the running request's. Reconcile clears occurrences by tag, so editing the time cannot leave two daily runs. Pinned by `rearmScheduledArmsAnOccurrenceWhenNoneIsPending`, `rearmScheduledArmsTheNextRunAfterTheLastOneHasBeenConsumed`, `aFinishedScheduledRunArmsItsOwnSuccessor` and `aFinishedManualRunDoesNotArmAScheduledOccurrence`.*
+- [x] Reconcile on Application first launch, preference changes, and retained boot handling. Add tags to all app-owned work. Because v1 has only `RssSyncWorker` and its legacy requests have no queryable class/tag, perform one upgrade-only `WorkManager.cancelAllWork()` before enqueueing any new workers, guarded by a persisted `work_reconciled_v2` flag; never use broad cancellation after cleanup/download workers exist.
+  *Preference changes via `SettingsFragment.onSharedPreferenceChanged` + `SCHEDULING_KEYS`; boot via `BootReceiver → reconcile()`; every request carries `feed-sync` plus a per-trigger tag. **Deviation:** the first-launch hook lives in `MainActivity.onCreate → reconcileOnLaunch()` rather than `Application.onCreate`, deliberately — touching WorkManager in `Application.onCreate` drags its Room database into every Robolectric test and breaks the classloader (`NewsReaderApplication.kt:48-52`). The upgrade clear is ordered *before* `reconcileCleanup` so it cannot wipe the new schedule; `theFirstReconcileAfterAnUpgradeCancelsLegacyWorkExactlyOnce` holds the legacy request back so the assertion is not a race.*
+- [x] Enforce global/per-feed Wi-Fi policy in the sync service as well as background constraints; document whether unmetered Ethernet is accepted by the user-facing label.
+  *`RssSyncService.syncAllFeeds` checks the global switch and each feed's `wifiOnly` against `TRANSPORT_WIFI`. The caveat is documented where it matters (`SyncScheduler.kt:219-225`): `UNMETERED` also matches unmetered cellular/Ethernet, which is why the exact transport test stays in the service. `RssSyncServiceSettingsTest` 2/2.*
+- [x] Implement update-on-start with a once-per-process gate, and manual refresh with `SyncTrigger.MANUAL` so neither creates duplicate periodic work.
+  *`UpdateOnStartGate` (atomic, process-scoped) + `MainActivity:68-70`; `updateOnStartIsClaimedOncePerProcess` and `startupRequestIsTaggedByItsTrigger`. Manual refresh — both swipe and `menu_refresh` — now passes `SyncTrigger.MANUAL` into the service, so the enum has a real production call site; `SyncResult.trigger` carries it and `RssSyncWorker.triggerOf` reads it back for background runs. Neither path touches the periodic schedule.*
 - [ ] Run scheduler tests, then inspect `adb shell dumpsys jobscheduler` after first launch, preference changes, and two simulated boot reconciliations. Expect one current periodic request, none when auto-update is off, and no fetch while offline/constrained.
-- [ ] Commit with `fix: schedule background synchronization reliably`.
+  *Scheduler tests run and pass (25/25). The `dumpsys jobscheduler` inspection is **still outstanding**: no device or emulator has been available for this stage, so the substance is asserted against a real WorkManager test database instead of the system job scheduler. This is the one Stage 3 item that is not closed.*
+- [x] Commit with `fix: schedule background synchronization reliably`.
+  *`23941cf` (scheduler scaffold) and `f54499f` (results, sync status, migration, re-arm, trigger plumbing).*
 
 ### Task 3.3: Make automatic cleanup and favorite retention real
 
 **Files:** Create `work/CleanupWorker.kt`; modify `ArticleDao.kt`, `NewsRepository.kt`, `SyncScheduler.kt`, and cleanup instrumentation tests.
 
-- [ ] Add DAO cases for cutoff boundaries, unread articles, favorite retention on/off, and undated rows. Undated articles must not be deleted merely because `0L` precedes every cutoff.
-- [ ] Pass `keepFavorites` explicitly into the delete query and schedule one unique daily cleanup worker when `auto_cleanup_days > 0`; cancel it when disabled.
+- [x] Add DAO cases for cutoff boundaries, unread articles, favorite retention on/off, and undated rows. Undated articles must not be deleted merely because `0L` precedes every cutoff.
+  *`ArticleCacheCleanupTest` 3/3 (cutoff + undated + unread + favorites on/off) and four `ArticleDaoTest` cases in `androidTest`. Query guard `pubDate > 0` at `ArticleDao.kt:117`.*
+- [x] Pass `keepFavorites` explicitly into the delete query and schedule one unique daily cleanup worker when `auto_cleanup_days > 0`; cancel it when disabled.
+  *`deleteOldReadArticles(cutoffTime, keepFavorites)` with `(isFavorite = 0 OR :keepFavorites = 0)`, plumbed through the repository to both call sites. `SyncScheduler.reconcileCleanup` keeps exactly one `feed-cleanup-daily` request and cancels it on Never; it is reconciled *before* the auto-update early return, because trimming the cache must survive turning background fetch off. `auto_cleanup_days` is in `SCHEDULING_KEYS`, so the switch takes effect immediately.*
 
 ```kotlin
 @Query("""
@@ -348,10 +367,20 @@ val updateIntervalMillis: Long
 suspend fun deleteOldReadArticles(cutoffTime: Long, keepFavorites: Boolean)
 ```
 
-- [ ] Run cleanup tests and verify manual and automatic cleanup produce the same retained IDs.
-- [ ] Commit with `feat: honor automatic cleanup and favorite retention settings`.
+- [x] Run cleanup tests and verify manual and automatic cleanup produce the same retained IDs.
+  *`CleanupWorkerTest` 4/4: the retention rule end to end, the Never case, the `keep_favorites` off case, and `manualAndAutomaticCleanupRetainTheSameArticles`, which seeds an identical fixture twice and asserts both paths keep the same guids. `SyncSchedulerTest` adds 4 cases for the cleanup schedule, including `cleanupStaysScheduledWhileAutoUpdateIsOff`.*
+- [x] Commit with `feat: honor automatic cleanup and favorite retention settings`.
+  *`34a7b5b`.*
 
 **Stage 3 exit:** Every visible update/cache preference changes observed behavior; first launch and reboot are idempotent; auto-update-off performs no background fetch; scheduled time is approximate and documented; WorkManager retry is reachable.
+
+> **VERIFIED 15 Nov — Stage 3 PASS on behaviour; one device evidence step outstanding.** The full JVM suite is **229 tests, 0 failures, 28 classes**; `lintDebug` and `assembleDebug` succeed. Stage 3's own suites account for 69 of those tests (`SettingsRepositoryTest` 14, `SyncSchedulerTest` 25, `RssSyncWorkerSyncResultTest` 12, `SyncResultTest` 6, `FeedSyncStatusTest` 5, `CleanupWorkerTest` 4, `NewsReaderDatabaseMigration5To6Test` 3).
+>
+> Exit-gate reading: every visible update/cache preference has a consumer and a test; first launch and reboot are idempotent (`launchReconcilesOncePerProcessButExplicitReconcileStillWorks`, `twoBootsLeaveExactlyOnePeriodicRequest`); auto-update off schedules nothing and boots schedule nothing; the scheduled time is documented as approximate and now self-rearms; `Result.retry()` with exponential backoff is reachable through `verdictFor`.
+>
+> What changed since the 14 Nov audit, all found by reading the code rather than the commits: `rearmScheduled()` existed with no caller, so a scheduled run fired once and never again — now called by the worker; `SyncTrigger` was written onto every request but read by nothing, and `MANUAL` had no production call site — the service and worker now both carry it; `CleanupWorker` had no test at all; and the Stage 1 assertion that `auto_cleanup_days` was hidden had gone red against Stage 3's deliberate un-hiding, which was the one failing test in the suite.
+>
+> **Not closed:** the `adb shell dumpsys jobscheduler` inspection in the eighth bullet. No device or emulator is attached, so it is asserted against a WorkManager test database instead. Everything that step would have caught — one periodic request, none when auto-update is off, no fetch while constrained — is covered by `SyncSchedulerTest` and `RssSyncServiceSettingsTest`, but the literal device reading has not been taken. See [`2026-11-13-release-readiness-stage3-status.md`](./2026-11-13-release-readiness-stage3-status.md).
 
 ---
 
