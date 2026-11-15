@@ -12,6 +12,7 @@ import androidx.preference.PreferenceManager
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.prefs.SettingsRepository
+import com.newsreader.work.CleanupWorker
 import com.newsreader.work.SyncScheduler
 import com.newsreader.service.OpmlManager
 import kotlinx.coroutines.launch
@@ -189,8 +190,9 @@ class SettingsFragment : PreferenceFragmentCompat(),
                     Toast.makeText(ctx, "Cache cleanup is disabled (Keep Read Items = Never)", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                val cutoffTime = System.currentTimeMillis() - (keepDays * 24 * 60 * 60 * 1000L)
-                repository.deleteOldReadArticles(cutoffTime, settings.keepFavorites)
+                // Same entry point the daily CleanupWorker uses, so the button cannot keep a different set
+                // of rows from what the automatic schedule would have kept.
+                CleanupWorker.cleanupNow(repository, keepDays, settings.keepFavorites)
                 Toast.makeText(ctx, "Cache cleaned", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 android.util.Log.e("SettingsFragment", "Error cleaning cache", e)
@@ -246,7 +248,10 @@ class SettingsFragment : PreferenceFragmentCompat(),
             "update_interval",
             "wifi_only",
             "scheduled_hour",
-            "scheduled_minute"
+            "scheduled_minute",
+            // Auto Cleanup now owns a real daily worker, so switching it to or off Never has to reach
+            // the schedule immediately instead of waiting for the next launch or reboot.
+            "auto_cleanup_days"
         )
 
         /**

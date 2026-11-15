@@ -53,6 +53,12 @@ class SyncScheduler(
     fun reconcile() {
         cancelLegacyWorkOnce()
 
+        // Cleanup is reconciled first and independently of auto-update: ageing out the local cache is a
+        // storage decision with nothing to do with fetching feeds, so turning background sync off must not
+        // quietly stop the cache from ever being trimmed. It also has to sit after the one-off legacy
+        // cancellation above, which is broad by design and would otherwise wipe this schedule too.
+        reconcileCleanup()
+
         if (!settings.autoUpdateEnabled) {
             cancel()
             return
@@ -119,10 +125,37 @@ class SyncScheduler(
     }
 
     /**
+     * Keeps exactly one daily cleanup request alive while "Auto Cleanup" names a real interval, and
+     * removes it the moment the preference goes back to Never (or an unparsable value).
+     *
+     * `UPDATE` rather than `KEEP` so that a changed interval is honoured without a reinstall, and a
+     * unique name rather than a plain enqueue because, as `BootReceiver` used to demonstrate, an unnamed
+     * repeating request cannot be found again and simply stacks up once per reboot.
+     *
+     * No network constraint: this work only ever deletes rows the app already owns, so requiring
+     * connectivity would let the cache grow forever on a device that is usually offline.
+     */
+    private fun reconcileCleanup() {
+        val keepDays = settings.autoCleanupDays
+        if (keepDays == null || keepDays <= 0) {
+            workManager.cancelUniqueWork(CleanupWorker.DAILY_WORK_NAME)
+            return
+        }
+        workManager.enqueueUniquePeriodicWork(
+            CleanupWorker.DAILY_WORK_NAME,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<CleanupWorker>(1, TimeUnit.DAYS)
+                .addTag(CleanupWorker.CLEANUP_WORK_TAG)
+                .build()
+        )
+    }
+
+    /**
      * Releases 1 and 2 shipped sync requests that carry no unique name and no tag, so they cannot be
      * found by name. They are cleared with one broad cancellation, on the first reconcile only, behind a
      * persisted flag: once the cleanup and download workers of later stages exist, broad cancellation
-     * would silently destroy their schedules too.
+     * would silently destroy their schedules too. That is why every call site runs it before enqueueing
+     * anything, while the cleanup schedule above is still reconciled afterwards.
      */
     private fun cancelLegacyWorkOnce() {
         if (settings.isWorkScheduleReconciled) return

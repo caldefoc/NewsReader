@@ -92,14 +92,39 @@ class ReleaseReadinessLayoutTest {
         }
     }
 
+    /**
+     * The image cache bound has no consumer until Stage 8's loader exists, so offering it would be the
+     * false claim this test class exists to prevent.
+     */
     @Test
-    fun unsupportedPreferencesAreHidden() {
+    fun imageCacheSizeStaysHiddenUntilTheLoaderHonoursIt() {
         ActivityScenario.launch(SettingsActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val fragment = activity.supportFragmentManager
                     .findFragmentById(R.id.settingsContainer) as SettingsFragment
                 assertPreferenceHidden(fragment, "image_cache_size")
-                assertPreferenceHidden(fragment, "auto_cleanup_days")
+            }
+        }
+    }
+
+    /**
+     * The inverse of the case above, and it flipped deliberately: `auto_cleanup_days` was hidden while
+     * nothing read it, and Stage 3 hid it for that reason. It now drives `CleanupWorker` on a real daily
+     * schedule, so hiding it would be the new lie — a working setting the user cannot reach. Asserting
+     * visibility here keeps the pair honest whichever way the implementation moves.
+     */
+    @Test
+    fun autoCleanupIsVisibleNowThatItDrivesARealSchedule() {
+        ActivityScenario.launch(SettingsActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val fragment = activity.supportFragmentManager
+                    .findFragmentById(R.id.settingsContainer) as SettingsFragment
+                val preference = fragment.findPreference<Preference>("auto_cleanup_days")
+                assertNotNull(preference)
+                assertTrue(
+                    "auto_cleanup_days drives CleanupWorker, so it must be reachable",
+                    preference!!.isVisible
+                )
             }
         }
     }

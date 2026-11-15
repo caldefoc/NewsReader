@@ -283,6 +283,62 @@ class SyncSchedulerTest {
         assertTrue(prefs.getBoolean(KEY_RECONCILED_V2, false))
     }
 
+    // --- the daily cleanup schedule ---------------------------------------------------------
+
+    @Test
+    fun anAutoCleanupIntervalSchedulesExactlyOneDailyWorker() {
+        prefs.edit().putString("auto_cleanup_days", "7").apply()
+
+        scheduler.reconcile()
+        scheduler.reconcile()
+
+        val cleanup = liveCleanup()
+        assertEquals(1, cleanup.size)
+        assertTrue(
+            "the cleanup request must be findable again, got ${cleanup.single().tags}",
+            cleanup.single().tags.contains(CleanupWorker.CLEANUP_WORK_TAG)
+        )
+    }
+
+    @Test
+    fun autoCleanupSetToNeverSchedulesNoDailyWorker() {
+        prefs.edit().putString("auto_cleanup_days", "never").apply()
+
+        scheduler.reconcile()
+
+        assertTrue("Never must not leave a daily delete scheduled", liveCleanup().isEmpty())
+    }
+
+    @Test
+    fun turningAutoCleanupOffCancelsTheDailyWorkerItScheduled() {
+        prefs.edit().putString("auto_cleanup_days", "3").apply()
+        scheduler.reconcile()
+        assertEquals(1, liveCleanup().size)
+
+        prefs.edit().putString("auto_cleanup_days", "never").apply()
+        scheduler.reconcile()
+
+        assertTrue("switching to Never must cancel the existing request", liveCleanup().isEmpty())
+    }
+
+    /**
+     * The ordering inside `reconcile()` is load-bearing: cleanup is reconciled *before* the
+     * auto-update early return, because ageing out the cache is a storage decision that must not stop
+     * just because the user turned background fetching off.
+     */
+    @Test
+    fun cleanupStaysScheduledWhileAutoUpdateIsOff() {
+        prefs.edit()
+            .putBoolean("auto_update", false)
+            .putString("auto_cleanup_days", "7")
+            .apply()
+
+        scheduler.reconcile()
+
+        assertTrue("auto-update off must not cancel cache cleanup", periodicWork().isEmpty())
+        assertEquals(1, liveCleanup().size)
+    }
+
     private fun boot() {
         BootReceiver().onReceive(
             context,
@@ -295,6 +351,9 @@ class SyncSchedulerTest {
 
     private fun manualWork(): List<WorkInfo> = live(workManager
         .getWorkInfosForUniqueWork(SyncScheduler.MANUAL_WORK_NAME).get())
+
+    private fun liveCleanup(): List<WorkInfo> = live(workManager
+        .getWorkInfosForUniqueWork(CleanupWorker.DAILY_WORK_NAME).get())
 
     /**
      * Cancelling or replacing a request leaves its row behind in a terminal state. Only a request that

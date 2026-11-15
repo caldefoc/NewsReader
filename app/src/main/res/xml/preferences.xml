@@ -79,13 +79,15 @@
             app:entryValues="@array/cache_keep_values"
             app:defaultValue="7" />
         
+        <!-- Visible again now that the value drives a real daily CleanupWorker; it was hidden while the
+             preference was inert, so it would have promised a schedule nothing honoured. -->
         <ListPreference
             app:key="auto_cleanup_days"
             app:title="Auto Cleanup"
+            app:summary="Automatically remove read articles older than"
             app:entries="@array/cache_keep_options"
             app:entryValues="@array/cache_keep_values"
-            app:defaultValue="never"
-            app:isPreferenceVisible="false" />
+            app:defaultValue="never" />
         
         <SwitchPreferenceCompat
             app:key="keep_favorites"
