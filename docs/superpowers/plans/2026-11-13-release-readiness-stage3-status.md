@@ -187,11 +187,13 @@ periodic request — and the data directory was recreated by that launch.
 
 | Fact | Value |
 |---|---|
-| Branch | `release-readiness`, **not merged to `main`** |
+| Branch | `release-readiness`, **merged to `main` on 15 Nov** (fast-forward `43f5dd5..41a9237`) |
 | Stage 3 commits | `34a7b5b` (cleanup/favorites), `f54499f` (results, status, migration, re-arm, trigger), `e7ece00` (device-found crash and preference-value fixes) |
 | Earlier Stage 3 commit | `23941cf` (scheduler scaffold) |
 | Docs | `a83781c` merges `main`'s Stage 0–2 record; `4cb54aa` and `975a74f` tick the Stage 3 boxes and record the device readings |
 | Device state left behind | `window_animation_scale` / `transition_animation_scale` / `animator_duration_scale` restored to `1.0`; aeroplane mode off; MIUI op 10021 left granted. The app **is installed and launchable** on the fixed build (`lastUpdateTime 2026-11-15 17:11:26`): it renders the empty state without a crash and holds one live `feed-sync-periodic` request |
 | Working tree | clean |
 
-Merging the branch into `main` is a separate decision and has not been made.
+The merge was made on 15 Nov and pushed: `origin/main` matches local `main`, and CI (unit tests, lint,
+debug build) passes on the pushed commit. The `release-readiness` branch was fast-forwarded to match, so
+it is fully merged and can be deleted.

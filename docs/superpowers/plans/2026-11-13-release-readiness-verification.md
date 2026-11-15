@@ -39,8 +39,11 @@ host dies before the instrumentation starts, on a device-independent protobuf cl
 basis, for Stage 1. The gate is therefore met on substance and **explicitly not** on the literal
 Gradle artifact; upgrading AGP remains the real fix.
 
-Nothing from Stages 0–2 has been merged to `main`. `main` still sits at `55ca6ae`
-(Room v3, `fallbackToDestructiveMigration()`, no ViewModel, no CI).
+> **Superseded 15 November 2026.** This paragraph originally read *“Nothing from Stages 0–2 has been
+> merged to `main`. `main` still sits at `55ca6ae` (Room v3, `fallbackToDestructiveMigration()`, no
+> ViewModel, no CI).”* Stages 0–3 have since been merged and pushed: `origin/main` is `4a50a1a`, CI runs
+> and passes, and the defects this report records (E and H included) are fixed on `main`. The rest of
+> this document is the record of the verification as it was performed on 14 November.
 
 ---
 
@@ -269,6 +272,11 @@ state file exists under `.qoder/` or Qoder's project cache. For reference, Stage
 ---
 
 ## 6. Recommended next actions
+
+> Items 1–3 were actioned on 14–15 November: a device was attached and the device-gated items were
+> closed, `main` was merged and pushed, and Task 3.2 was re-scoped and completed. **Item 4 is still
+> open** — the `SetJavaScriptEnabled` finding remains suppressed in the lint baseline, not fixed, and
+> belongs to Stage 5 Task 5.2. Kept as written for the record.
 
 1. **Provision an emulator or device**, then run `gradlew.bat connectedDebugAndroidTest` and
    close the 5 device-gated items. Prioritize `NewsReaderDatabaseMigrationTest` — it is the

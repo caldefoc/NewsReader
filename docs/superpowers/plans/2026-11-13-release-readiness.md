@@ -31,7 +31,7 @@ Stages 0–6 form the **internal-release milestone**. Stages 7–9 form the **pu
 >
 > Stage 0 **11/11 PASS** · Stage 1 **22/22 PASS** · Stage 2 **20/20 PASS** · Stage 3 **19/19 PASS** · Stages 4–9 not started.
 >
-> **Stage 3 update (15 Nov):** tasks 3.1–3.3 are complete in code and covered by tests — **229 JVM tests, 0 failures**, `lintDebug` and `assembleDebug` green. Closing the stage required fixing four things the 14 Nov audit found in the code rather than in the commits: `rearmScheduled()` had no caller, so a scheduled run fired once and never again; `SyncTrigger` was written onto every request but read by nothing, and `MANUAL` had no production call site; `CleanupWorker` had no test; and a Stage 1 assertion still demanded that `auto_cleanup_days` be hidden, which was the single red test in the suite. The one item left open is the `adb shell dumpsys jobscheduler` inspection, because no device or emulator is attached — see [`2026-11-13-release-readiness-stage3-status.md`](./2026-11-13-release-readiness-stage3-status.md).
+> **Stage 3 update (15 Nov):** tasks 3.1–3.3 are complete in code and covered by tests — **237 JVM tests, 0 failures**, `lintDebug` and `assembleDebug` green, device instrumentation **81/81**. Closing the stage required fixing four things the 14 Nov audit found in the code rather than in the commits: `rearmScheduled()` had no caller, so a scheduled run fired once and never again; `SyncTrigger` was written onto every request but read by nothing, and `MANUAL` had no production call site; `CleanupWorker` had no test; and a Stage 1 assertion still demanded that `auto_cleanup_days` be hidden, which was the single red test in the suite. A device pass then found two more defects, both fixed with red-first tests: an empty-database crash on launch, and list-preference values that resolved to `null`. The `dumpsys jobscheduler` readings are recorded; the only gap left is OS-level `BOOT_COMPLETED` delivery, carried into Stage 6's device matrix — see [`2026-11-13-release-readiness-stage3-status.md`](./2026-11-13-release-readiness-stage3-status.md).
 >
 > **Device update (14 Nov, second pass):** defects A, B and D were **fixed and re-verified on the device**, and finding them surfaced a fourth — a feed URL returning 404 crashed the app process on refresh (defect E, also fixed). Instrumentation stood at 75/75 by the end of that pass; see §9 of the verification report.
 >
@@ -39,7 +39,13 @@ Stages 0–6 form the **internal-release milestone**. Stages 7–9 form the **pu
 >
 > `connectedDebugAndroidTest` still cannot run at all under AGP 8.1.4, for a device-independent reason — its UTP host dies on a protobuf classloader conflict before instrumentation starts (§10.8). The two items that named that task as their deliverable were therefore **re-worded with the user's approval** to name the harness that works; upgrading AGP remains the real fix, and the literal Gradle report is explicitly not produced.
 >
-> All work is on branch `release-readiness`, **not merged to `main`** — and `main` still carries defects E and H, so it must not ship as it stands.
+> **Merged and pushed (15 Nov).** Stages 0–3 are all on `main` and on GitHub: the branch fast-forwarded
+> (`43f5dd5..41a9237`) and `origin/main` now matches local `main`. The first CI run in the repository's
+> history then failed on a pre-existing workflow defect — `android-actions/setup-android@v3` asks for the
+> `tools` SDK package, which no longer exists — and it was fixed in `4a50a1a`, after which CI passes
+> (`testDebugUnitTest`, `lintDebug`, `assembleDebug`). Note that CI has never exercised the
+> `connectedDebugAndroidTest` task, which cannot run under AGP 8.1.4, so the 81/81 instrumentation figure
+> comes from the manual `adb install` + `am instrument` harness, not from CI.
 
 ## Locked implementation decisions
 
