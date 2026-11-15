@@ -46,6 +46,22 @@ class SettingsRepository(private val prefs: SharedPreferences) {
     val scheduledMinute: Int
         get() = prefs.getInt(KEY_SCHEDULED_MINUTE, 0)
 
+    /**
+     * Whether the user has actually picked a scheduled time. Neither key is declared in
+     * `preferences.xml`, so `setDefaultValues` never writes them and their presence is the only signal
+     * that distinguishes "scheduled for 00:00" from "never configured".
+     */
+    val scheduledTimeSet: Boolean
+        get() = prefs.contains(KEY_SCHEDULED_HOUR) || prefs.contains(KEY_SCHEDULED_MINUTE)
+
+    /** True once the one-time legacy WorkManager cleanup has run on this install. */
+    val isWorkScheduleReconciled: Boolean
+        get() = prefs.getBoolean(KEY_WORK_RECONCILED_V2, false)
+
+    fun markWorkScheduleReconciled() {
+        prefs.edit().putBoolean(KEY_WORK_RECONCILED_V2, true).apply()
+    }
+
     /** Null is the "Never" entry: read articles are kept instead of aged out. */
     val cacheKeepDays: Int?
         get() = keepDaysOrNull(KEY_CACHE_KEEP_DAYS, DEFAULT_CACHE_KEEP_DAYS_TEXT)
@@ -82,6 +98,7 @@ class SettingsRepository(private val prefs: SharedPreferences) {
         private const val NEVER = "never"
 
         private const val KEY_LEGACY_MIGRATED = "legacy_settings_migrated"
+        private const val KEY_WORK_RECONCILED_V2 = "work_reconciled_v2"
         private val LEGACY_BOOLEAN_KEYS = setOf(KEY_WIFI_ONLY, KEY_NOTIFICATIONS_ENABLED, KEY_AUTO_UPDATE)
 
         fun migrateLegacy(context: Context) {

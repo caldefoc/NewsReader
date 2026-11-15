@@ -6,9 +6,11 @@ import android.content.Intent
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import com.newsreader.NewsReaderApplication
+import com.newsreader.work.SyncScheduler
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -17,6 +19,7 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,8 +29,12 @@ import java.lang.reflect.Field
 
 /**
  * Boot scheduling has to obey the same switches the Settings screen writes. The preference keys stay
- * exactly as BootReceiver consumes them today - only the file they are read from changes - so the
- * interval below is read back out of the enqueued request instead of being asserted on a new seam.
+ * exactly as they are consumed today - only the file they are read from changes - so the interval below
+ * is read back out of the enqueued request instead of being asserted on a new seam.
+ *
+ * The request is now scheduled through `SyncScheduler.reconcile()`, which owns the unique name: a boot
+ * that merely enqueued another anonymous periodic request used to stack a second repeating fetch on top
+ * of the first.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = NewsReaderApplication::class)
@@ -61,7 +68,10 @@ class BootReceiverSettingsTest {
 
         receiveBoot()
 
-        verify(exactly = 0) { workManager.enqueue(any<PeriodicWorkRequest>()) }
+        verify(exactly = 0) {
+            workManager.enqueueUniquePeriodicWork(any(), any(), any<PeriodicWorkRequest>())
+        }
+        verify { workManager.cancelUniqueWork(SyncScheduler.PERIODIC_WORK_NAME) }
     }
 
     @Test
@@ -74,7 +84,13 @@ class BootReceiverSettingsTest {
 
         receiveBoot()
 
-        verify(exactly = 1) { workManager.enqueue(capture(enqueued)) }
+        verify(exactly = 1) {
+            workManager.enqueueUniquePeriodicWork(
+                SyncScheduler.PERIODIC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                capture(enqueued)
+            )
+        }
         assertEquals(7_200_000L, intervalMillisOf(enqueued.captured))
     }
 
@@ -88,8 +104,39 @@ class BootReceiverSettingsTest {
 
         receiveBoot()
 
-        verify(exactly = 1) { workManager.enqueue(capture(enqueued)) }
+        verify(exactly = 1) {
+            workManager.enqueueUniquePeriodicWork(
+                any(),
+                any(),
+                capture(enqueued)
+            )
+        }
         assertEquals(900_000L, intervalMillisOf(enqueued.captured))
+    }
+
+    @Test
+    fun bootNeverUsesBroadCancellationOnceTheScheduleIsReconciled() {
+        defaultPrefs.edit().putBoolean("work_reconciled_v2", true).apply()
+
+        receiveBoot()
+
+        verify(exactly = 0) { workManager.cancelAllWork() }
+    }
+
+    @Test
+    fun theFirstBootAfterAnUpgradeClearsLegacyWorkExactlyOnce() {
+        defaultPrefs.edit()
+            .putBoolean("work_reconciled_v2", false)
+            .putBoolean("auto_update", true)
+            .apply()
+
+        receiveBoot()
+
+        verify(exactly = 1) { workManager.cancelAllWork() }
+        assertTrue(
+            "the upgrade clear must not run again on the next boot",
+            defaultPrefs.getBoolean("work_reconciled_v2", false)
+        )
     }
 
     private fun receiveBoot() {

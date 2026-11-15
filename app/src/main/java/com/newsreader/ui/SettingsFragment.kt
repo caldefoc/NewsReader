@@ -12,6 +12,7 @@ import androidx.preference.PreferenceManager
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.prefs.SettingsRepository
+import com.newsreader.work.SyncScheduler
 import com.newsreader.service.OpmlManager
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -224,7 +225,11 @@ class SettingsFragment : PreferenceFragmentCompat(),
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        // Handle preference changes
+        // The switches on this screen are the schedule's input. Without this the interval a user picks
+        // would only take effect at the next reboot, because nothing else re-reads it.
+        if (key !in SCHEDULING_KEYS) return
+        val ctx = context ?: return
+        SyncScheduler(ctx.applicationContext, SettingsRepository(ctx)).reconcile()
     }
 
     override fun onPause() {
@@ -234,6 +239,15 @@ class SettingsFragment : PreferenceFragmentCompat(),
 
     companion object {
         private const val NOT_SET_SUMMARY = "Not set"
+
+        /** Preferences that change what background work should exist, and so require a reconcile. */
+        private val SCHEDULING_KEYS = setOf(
+            "auto_update",
+            "update_interval",
+            "wifi_only",
+            "scheduled_hour",
+            "scheduled_minute"
+        )
 
         /**
          * Mirrors ListPreference.findIndexOfValue, which compares the stored value against the entry

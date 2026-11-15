@@ -21,11 +21,15 @@ import com.google.android.material.chip.Chip
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Article
+import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.service.RssSyncService
 import com.newsreader.ui.adapter.ArticleAdapter
 import com.newsreader.ui.main.ArticleListUiState
 import com.newsreader.ui.main.ArticleListViewModel
 import com.newsreader.ui.main.ArticleQuery
+import com.newsreader.work.SyncScheduler
+import com.newsreader.work.SyncTrigger
+import com.newsreader.work.UpdateOnStartGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -55,6 +59,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         
         repository = (application as NewsReaderApplication).repository
+
+        // "Update on start" is a user-visible switch, so it has to cause a fetch. It is claimed once per
+        // process rather than once per onCreate, because rotation recreates this Activity, and the work
+        // runs through WorkManager so it survives the screen being closed again straight afterwards.
+        val settings = SettingsRepository(this)
+        val syncScheduler = SyncScheduler(applicationContext, settings)
+        syncScheduler.reconcileOnLaunch()
+        if (savedInstanceState == null && settings.updateOnStart && UpdateOnStartGate.claim()) {
+            syncScheduler.trigger(SyncTrigger.STARTUP)
+        }
         articleListViewModel = ViewModelProvider(
             this,
             object : AbstractSavedStateViewModelFactory(this@MainActivity, null) {

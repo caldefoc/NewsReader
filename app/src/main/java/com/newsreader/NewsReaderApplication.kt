@@ -44,5 +44,11 @@ class NewsReaderApplication : Application() {
         }
 
         NotificationService.createNotificationChannel(this)
+
+        // The sync schedule is deliberately not reconciled here. Touching WorkManager during
+        // Application.onCreate drags its Room database into every Robolectric test, which shares a
+        // classloader across tests and then fails with "Illegal connection pointer" long after the
+        // scheduling code itself stopped being the suspect. The launcher reconciles on first launch
+        // instead; see SyncScheduler.reconcileOnLaunch.
     }
 }
