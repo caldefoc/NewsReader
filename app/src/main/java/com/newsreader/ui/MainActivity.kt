@@ -2,6 +2,7 @@ package com.newsreader.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -21,6 +22,7 @@ import com.google.android.material.chip.Chip
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Article
+import com.newsreader.data.model.Feed
 import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.service.RssSyncService
 import com.newsreader.ui.adapter.ArticleAdapter
@@ -264,31 +266,9 @@ class MainActivity : AppCompatActivity() {
      * One honest line about syncing. It prefers a failure over a timestamp because a stale "updated 3
      * hours ago" next to a feed that has been erroring since then is actively misleading.
      */
-    private fun renderSyncStatus(feeds: List<com.newsreader.data.model.Feed>) {
+    private fun renderSyncStatus(feeds: List<Feed>) {
         val status = findViewById<TextView>(R.id.syncStatusText)
-        val failing = feeds.count { !it.lastSyncError.isNullOrBlank() }
-        status.text = when {
-            failing > 0 -> {
-                val first = feeds.first { !it.lastSyncError.isNullOrBlank() }
-                if (failing == 1) {
-                    "${first.getEffectiveDisplayName()}: ${first.lastSyncError}"
-                } else {
-                    "$failing feeds could not be synced. See Manage Feeds."
-                }
-            }
-            else -> {
-                val lastSuccess = feeds.maxOf { it.lastUpdateTime }
-                if (lastSuccess <= 0L) {
-                    null
-                } else {
-                    "Updated " + android.text.format.DateUtils.getRelativeTimeSpanString(
-                        lastSuccess,
-                        System.currentTimeMillis(),
-                        android.text.format.DateUtils.MINUTE_IN_MILLIS
-                    )
-                }
-            }
-        }
+        status.text = syncStatusLine(feeds)
         status.visibility = if (status.text.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
@@ -532,5 +512,35 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateNavigationMenu()
+    }
+
+    companion object {
+        /**
+         * The text of the main screen's sync status line, or `null` when there is nothing honest to say.
+         *
+         * Split out of [renderSyncStatus] because of the empty database. A freshly installed app has no
+         * feeds at all, and `List.maxOf` throws `NoSuchElementException` on an empty list — which is
+         * exactly how the first real-device launch of Stage 3 died, before a single feed had been added.
+         * The suite missed it because every test that touches the UI provides data; `maxOfOrNull` is the
+         * fix and `MainActivitySyncStatusTest` is what keeps it fixed.
+         */
+        internal fun syncStatusLine(feeds: List<Feed>): CharSequence? {
+            val failing = feeds.count { !it.lastSyncError.isNullOrBlank() }
+            if (failing > 0) {
+                val first = feeds.first { !it.lastSyncError.isNullOrBlank() }
+                return if (failing == 1) {
+                    "${first.getEffectiveDisplayName()}: ${first.lastSyncError}"
+                } else {
+                    "$failing feeds could not be synced. See Manage Feeds."
+                }
+            }
+            val lastSuccess = feeds.maxOfOrNull { it.lastUpdateTime } ?: 0L
+            if (lastSuccess <= 0L) return null
+            return "Updated " + DateUtils.getRelativeTimeSpanString(
+                lastSuccess,
+                System.currentTimeMillis(),
+                DateUtils.MINUTE_IN_MILLIS
+            )
+        }
     }
 }

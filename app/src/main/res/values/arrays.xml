@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <array name="update_intervals">
+    <!--
+        Every one of these must be a <string-array>, not a generic <array>.
+
+        With plain <array>, aapt2 infers each item's type from its text, so "7200000" and "14" are
+        stored as TYPE_INT_DEC. ListPreference resolves its entries through the text API, which cannot
+        read an int item and hands back null — so `entryValues` came back as seven nulls, the summary
+        provider found no matching index and rendered "Not set", and picking a value in the dialog tried
+        to persist null. "Never" was the only option that worked, because it is text.
+
+        This is what the real device showed: Keep Read Items and Update Interval read "Not set", while
+        Auto Cleanup read "Never".
+    -->
+    <string-array name="update_intervals">
         <item>15 minutes</item>
         <item>30 minutes</item>
         <item>1 hour</item>
@@ -8,9 +20,9 @@
         <item>4 hours</item>
         <item>12 hours</item>
         <item>24 hours</item>
-    </array>
-    
-    <array name="update_interval_values">
+    </string-array>
+
+    <string-array name="update_interval_values">
         <item>900000</item>
         <item>1800000</item>
         <item>3600000</item>
@@ -18,23 +30,23 @@
         <item>14400000</item>
         <item>43200000</item>
         <item>86400000</item>
-    </array>
-    
-    <array name="cache_keep_options">
+    </string-array>
+
+    <string-array name="cache_keep_options">
         <item>1 day</item>
         <item>3 days</item>
         <item>1 week</item>
         <item>2 weeks</item>
         <item>4 weeks</item>
         <item>Never</item>
-    </array>
-    
-    <array name="cache_keep_values">
+    </string-array>
+
+    <string-array name="cache_keep_values">
         <item>1</item>
         <item>3</item>
         <item>7</item>
         <item>14</item>
         <item>28</item>
         <item>never</item>
-    </array>
+    </string-array>
 </resources>
