@@ -28,12 +28,6 @@ class SettingsRepository(private val prefs: SharedPreferences) {
     val notificationsEnabled: Boolean
         get() = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
 
-    val notificationSound: Boolean
-        get() = prefs.getBoolean(KEY_NOTIFICATION_SOUND, true)
-
-    val notificationVibrate: Boolean
-        get() = prefs.getBoolean(KEY_NOTIFICATION_VIBRATE, true)
-
     val darkMode: Boolean
         get() = prefs.getBoolean(KEY_DARK_MODE, false)
 
@@ -84,8 +78,6 @@ class SettingsRepository(private val prefs: SharedPreferences) {
         private const val KEY_SCHEDULED_MINUTE = "scheduled_minute"
         private const val KEY_WIFI_ONLY = "wifi_only"
         private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
-        private const val KEY_NOTIFICATION_SOUND = "notification_sound"
-        private const val KEY_NOTIFICATION_VIBRATE = "notification_vibrate"
         private const val KEY_CACHE_KEEP_DAYS = "cache_keep_days"
         private const val KEY_AUTO_CLEANUP_DAYS = "auto_cleanup_days"
         private const val KEY_KEEP_FAVORITES = "keep_favorites"

@@ -51,7 +51,7 @@ class RssSyncWorkerSyncResultTest {
         defaultPrefs = PreferenceManager.getDefaultSharedPreferences(application)
         defaultPrefs.edit().clear().apply()
         mockkObject(NotificationService)
-        every { NotificationService.showNotification(any(), any(), any(), any()) } returns Unit
+        every { NotificationService.showSyncNotification(any(), any()) } returns Unit
     }
 
     @After

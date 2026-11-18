@@ -40,6 +40,9 @@ class RssSyncServiceTest {
     @Before
     fun setup() {
         MockKAnnotations.init(this)
+        coEvery { repository.withTransaction<Any?>(any()) } coAnswers {
+            firstArg<suspend () -> Any?>().invoke()
+        }
 
         // Default: network is available
         every { context.getSystemService(Context.CONNECTIVITY_SERVICE) } returns connectivityManager
@@ -91,6 +94,7 @@ class RssSyncServiceTest {
             Feed(id = 2, name = "F2", url = "http://f2.com")
         )
         coEvery { repository.getAllFeedsSync() } returns feeds
+        feeds.forEach { feed -> coEvery { repository.getFeedById(feed.id) } returns feed }
         coEvery { repository.upsertArticleFromFetch(any()) } returns 1L
         coEvery { repository.updateFeedSyncMetadata(any(), any(), any()) } just Runs
 
@@ -114,6 +118,7 @@ class RssSyncServiceTest {
     @Test
     fun syncFeedInsertsNewArticles() = runBlocking {
         val feed = Feed(id = 1, name = "TestFeed", url = "http://test.com")
+        coEvery { repository.getFeedById(feed.id) } returns feed
 
         val mockParser = mockk<RssParser>()
         coEvery { mockParser.parseFeed("http://test.com", 1L) } returns Pair(
@@ -138,6 +143,7 @@ class RssSyncServiceTest {
     @Test
     fun syncFeedRefetchesExistingArticlesThroughTheStatePreservingUpsert() = runBlocking {
         val feed = Feed(id = 1, name = "TestFeed", url = "http://test.com")
+        coEvery { repository.getFeedById(feed.id) } returns feed
         val existingArticle = Article(id = 10, feedId = 1, title = "Existing", link = "", guid = "existing-guid")
 
         val mockParser = mockk<RssParser>()
@@ -185,13 +191,20 @@ class RssSyncServiceTest {
     }
 
     @Test
-    fun syncFeedSkipsWifiOnlyFeedWhenNotOnWifi() = runBlocking {
+    fun syncAllFeedsSkipsWifiOnlyFeedWhenNotOnWifi() = runBlocking {
         val feed = Feed(id = 1, name = "WifiFeed", url = "http://wifi.com", wifiOnly = true)
         every { networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns false
+        coEvery { repository.getAllFeedsSync() } returns listOf(feed)
+        val mockParser = mockk<RssParser>()
+        val original = installMockParser(mockParser)
+        try {
+            RssSyncService.syncAllFeeds(context, repository)
 
-        RssSyncService.syncFeed(feed, repository, context)
-
-        coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any()) }
+            coVerify(exactly = 0) { mockParser.parseFeed(any(), any()) }
+            coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any()) }
+        } finally {
+            restoreParser(original)
+        }
     }
 
     @Test
@@ -218,14 +231,12 @@ class RssSyncServiceTest {
         val mockParser = mockk<RssParser>()
         coEvery { mockParser.parseFeed(any(), any()) } returns Pair(null, emptyList())
 
-        coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
-
         val original = installMockParser(mockParser)
         try {
             RssSyncService.syncFeed(feed, repository, context)
 
             coVerify(exactly = 0) { repository.updateFeedSyncMetadata(any(), any(), any()) }
-            coVerify(exactly = 1) { repository.updateFeedLastUpdate(1L, any()) }
+            coVerify(exactly = 0) { repository.updateFeedLastUpdate(any(), any()) }
         } finally {
             restoreParser(original)
         }
@@ -243,6 +254,7 @@ class RssSyncServiceTest {
     @Test
     fun syncFeedUpdatesFeedMetadataWithoutTouchingTheFeedName() = runBlocking {
         val feed = Feed(id = 1, name = "Old Name", url = "http://test.com")
+        coEvery { repository.getFeedById(feed.id) } returns feed
 
         val mockParser = mockk<RssParser>()
         coEvery { mockParser.parseFeed(any(), any()) } returns Pair(

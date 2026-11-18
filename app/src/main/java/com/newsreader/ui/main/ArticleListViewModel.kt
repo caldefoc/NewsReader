@@ -28,6 +28,9 @@ class ArticleListViewModel(
             val articles = when (val source = currentQuery.source) {
                 ArticleQuery.Source.All -> repository.getAllArticles()
                 is ArticleQuery.Source.Feed -> repository.getArticlesByFeed(source.id)
+                is ArticleQuery.Source.Feeds -> repository.getAllArticles().map { articles ->
+                    articles.filter { it.feedId in source.ids }
+                }
                 is ArticleQuery.Source.Category -> repository.getArticlesByCategory(source.id)
                 ArticleQuery.Source.Uncategorized -> repository.getArticlesWithoutCategory()
             }
@@ -79,12 +82,19 @@ class ArticleListViewModel(
             ArticleQuery.Source.All -> SOURCE_ALL
             ArticleQuery.Source.Uncategorized -> SOURCE_UNCATEGORIZED
             is ArticleQuery.Source.Feed -> SOURCE_FEED
+            is ArticleQuery.Source.Feeds -> SOURCE_FEEDS
             is ArticleQuery.Source.Category -> SOURCE_CATEGORY
         }
         when (val source = newQuery.source) {
             is ArticleQuery.Source.Feed -> savedStateHandle[SOURCE_ID] = source.id
             is ArticleQuery.Source.Category -> savedStateHandle[SOURCE_ID] = source.id
             else -> savedStateHandle.remove<Long>(SOURCE_ID)
+        }
+        val source = newQuery.source
+        if (source is ArticleQuery.Source.Feeds) {
+            savedStateHandle[SOURCE_IDS] = source.ids.toLongArray()
+        } else {
+            savedStateHandle.remove<LongArray>(SOURCE_IDS)
         }
         savedStateHandle[FILTER] = newQuery.filter.name
         savedStateHandle[NEWEST_FIRST] = newQuery.newestFirst
@@ -95,6 +105,9 @@ class ArticleListViewModel(
         val source = when (savedStateHandle.get<String>(SOURCE_TYPE)) {
             SOURCE_UNCATEGORIZED -> ArticleQuery.Source.Uncategorized
             SOURCE_FEED -> sourceId?.let { ArticleQuery.Source.Feed(it) } ?: ArticleQuery.Source.All
+            SOURCE_FEEDS -> ArticleQuery.Source.Feeds(
+                savedStateHandle.get<LongArray>(SOURCE_IDS)?.filter { it > 0L }?.distinct().orEmpty()
+            )
             SOURCE_CATEGORY -> sourceId?.let { ArticleQuery.Source.Category(it) } ?: ArticleQuery.Source.All
             else -> ArticleQuery.Source.All
         }
@@ -112,6 +125,8 @@ class ArticleListViewModel(
     private companion object {
         const val SOURCE_TYPE = "source_type"
         const val SOURCE_ID = "source_id"
+        const val SOURCE_IDS = "source_ids"
+        const val SOURCE_FEEDS = "FEEDS"
         const val FILTER = "filter"
         const val NEWEST_FIRST = "newest_first"
 

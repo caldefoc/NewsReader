@@ -1,11 +1,19 @@
 package com.newsreader.ui
 
+import android.Manifest
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.*
 import androidx.preference.PreferenceManager
@@ -14,6 +22,7 @@ import com.newsreader.R
 import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.work.CleanupWorker
 import com.newsreader.work.SyncScheduler
+import com.newsreader.service.NotificationService
 import com.newsreader.service.OpmlManager
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -22,6 +31,9 @@ class SettingsFragment : PreferenceFragmentCompat(),
     SharedPreferences.OnSharedPreferenceChangeListener {
     
     private lateinit var repository: com.newsreader.data.repository.NewsRepository
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        setNotificationsEnabled(granted)
+    }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         try {
@@ -40,9 +52,32 @@ class SettingsFragment : PreferenceFragmentCompat(),
     override fun onResume() {
         super.onResume()
         preferenceScreen.sharedPreferences?.registerOnSharedPreferenceChangeListener(this)
+        refreshNotificationState()
     }
 
     private fun setupPreferences() {
+        findPreference<SwitchPreferenceCompat>("notifications_enabled")?.let { preference ->
+            preference.isPersistent = false
+            preference.setOnPreferenceChangeListener { _, value ->
+                if (value == true && !hasNotificationPermission()) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    setNotificationsEnabled(value as Boolean)
+                }
+                false
+            }
+        }
+        findPreference<Preference>("notification_settings")?.setOnPreferenceClickListener {
+            val ctx = requireContext()
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+            }
+            startActivity(intent)
+            true
+        }
+
         // Set summary providers for ListPreferences to avoid null pointer exceptions
         findPreference<ListPreference>("update_interval")?.let { pref ->
             pref.summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
@@ -133,6 +168,32 @@ class SettingsFragment : PreferenceFragmentCompat(),
         findPreference<Preference>("manage_categories")?.setOnPreferenceClickListener {
             startActivity(Intent(requireContext(), ManageCategoriesActivity::class.java))
             true
+        }
+    }
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun setNotificationsEnabled(enabled: Boolean) {
+        preferenceManager.sharedPreferences?.edit()?.putBoolean("notifications_enabled", enabled)?.apply()
+        refreshNotificationState()
+    }
+
+    private fun refreshNotificationState() {
+        val ctx = requireContext()
+        val preference = findPreference<SwitchPreferenceCompat>("notifications_enabled") ?: return
+        val hasPermission = hasNotificationPermission()
+        val systemEnabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        val channelEnabled = NotificationService.isChannelEnabled(ctx)
+        val appEnabled = SettingsRepository(ctx).notificationsEnabled
+        preference.isChecked = appEnabled && hasPermission && systemEnabled && channelEnabled
+        preference.summary = when {
+            !hasPermission -> "Notification permission not granted. Enable notifications to allow access, or use Android notification settings."
+            !systemEnabled -> "Notifications are disabled in Android notification settings."
+            !channelEnabled -> "The articles channel is disabled in Android notification settings."
+            !appEnabled -> "Notifications are turned off in this app."
+            else -> "Show notifications for new articles"
         }
     }
 

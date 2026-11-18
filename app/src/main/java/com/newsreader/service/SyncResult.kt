@@ -21,7 +21,8 @@ data class SyncResult(
      * consumer can tell a run the user is watching from one the scheduler woke the device for without
      * having to re-derive it from where the call came from.
      */
-    val trigger: SyncTrigger = SyncTrigger.PERIODIC
+    val trigger: SyncTrigger = SyncTrigger.PERIODIC,
+    val syncedFeeds: List<FeedSyncOutcome.Synced> = emptyList()
 ) {
     val transientFailures: List<FeedSyncFailure>
         get() = failures.filter { it.kind == FeedSyncFailure.Kind.TRANSIENT }
@@ -94,6 +95,11 @@ enum class DeferredReason {
  * logged everything.
  */
 sealed interface FeedSyncOutcome {
-    data class Synced(val insertedArticleIds: List<Long>) : FeedSyncOutcome
+    data class Synced(
+        val insertedArticleIds: List<Long>,
+        val feedId: Long,
+        val displayName: String,
+        val isInitialImport: Boolean
+    ) : FeedSyncOutcome
     data class Failed(val failure: FeedSyncFailure) : FeedSyncOutcome
 }

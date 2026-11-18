@@ -1,5 +1,9 @@
 package com.newsreader.service
 
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -8,14 +12,9 @@ import com.newsreader.NewsReaderApplication
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
-import io.mockk.Runs
 import io.mockk.coEvery
-import io.mockk.every
-import io.mockk.just
 import io.mockk.mockk
-import io.mockk.mockkObject
 import io.mockk.unmockkAll
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -29,6 +28,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
 import java.io.IOException
@@ -143,7 +143,17 @@ class RssSyncWorkerTest {
     }
 
     @Test
-    fun addFeedSyncOfKnownGuidRepairsMetadataWithoutWipingReadingState() = runBlocking {
+    @Config(sdk = [33])
+    fun feedAddedSyncRepairsReadingStateWithoutPostingNotifications() = runBlocking {
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .putBoolean("notifications_enabled", true).apply()
+        shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = application.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        shadowOf(manager).setNotificationsEnabled(true)
+        NotificationService.createNotificationChannel(application)
+        assertTrue(manager.notificationChannels.single().importance > NotificationManager.IMPORTANCE_NONE)
+        manager.cancelAll()
+
         val feedId = application.repository.insertFeed(
             Feed(name = "Worker feed", url = "https://example.com/worker.xml")
         )
@@ -185,15 +195,17 @@ class RssSyncWorkerTest {
                 )
             )
         )
-        mockkObject(NotificationService)
-        every { NotificationService.showNotification(any(), any(), any(), any()) } just Runs
-
         val result = worker(
-            androidx.work.workDataOf(RssSyncWorker.EXTRA_FEED_ID to feedId),
+            workDataOf(
+                RssSyncWorker.EXTRA_FEED_ID to feedId,
+                EXTRA_SYNC_TRIGGER to SyncTrigger.FEED_ADDED.name
+            ),
             java.util.UUID.randomUUID().toString()
         ).doWork()
 
         assertTrue(result is ListenableWorker.Result.Success)
+        assertEquals(feedId, result.outputData.getLong(RssSyncWorker.EXTRA_FEED_ID, -1L))
+        assertEquals(1, result.outputData.getInt(RssSyncWorker.EXTRA_ARTICLES_INSERTED, -1))
         val rows = application.repository.getArticlesByFeed(feedId).first()
         assertEquals("a known guid must be repaired in place, never duplicated", 2, rows.size)
         val repaired = application.repository.getArticleByGuid("worker-guid", feedId)!!
@@ -202,9 +214,7 @@ class RssSyncWorkerTest {
         assertTrue("the add-feed path must not reset isFavorite", repaired.isFavorite)
         assertEquals("Fresh title", repaired.title)
         assertEquals(7000L, repaired.pubDate)
-        // Only the genuinely new article may be counted, so the badge says one and not two.
-        verify(exactly = 1) { NotificationService.showNotification(any(), any(), any(), 1) }
-        verify(exactly = 0) { NotificationService.showNotification(any(), any(), any(), 2) }
+        assertEquals("FEED_ADDED must stay silent even when it inserts a new article", 0, shadowOf(manager).size())
     }
 
     @Test

@@ -13,6 +13,7 @@ data class ArticleQuery(
         data object All : Source
         data object Uncategorized : Source
         data class Feed(val id: Long) : Source
+        data class Feeds(val ids: List<Long>) : Source
         data class Category(val id: Long) : Source
     }
 }

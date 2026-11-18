@@ -31,7 +31,7 @@ class ArticleDetailActivity : AppCompatActivity() {
         
         setupToolbar()
         setupShareFab()
-        loadArticle()
+        loadArticle(markRead = savedInstanceState == null)
     }
     
     private fun setupShareFab() {
@@ -47,10 +47,11 @@ class ArticleDetailActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
     }
 
-    private fun loadArticle() {
+    private fun loadArticle(markRead: Boolean) {
         lifecycleScope.launch {
             val article = repository.getArticleById(articleId)
             article?.let {
+                if (markRead) repository.updateReadStatus(it.id, true)
                 articleTitle = it.title
                 articleLink = it.link
                 isFavorite = it.isFavorite

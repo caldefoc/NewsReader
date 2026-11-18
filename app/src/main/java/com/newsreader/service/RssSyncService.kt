@@ -48,6 +48,7 @@ object RssSyncService {
             }
 
             val inserted = mutableListOf<Long>()
+            val synced = mutableListOf<FeedSyncOutcome.Synced>()
             val failures = mutableListOf<FeedSyncFailure>()
             var attempted = 0
             feeds.forEach { feed ->
@@ -56,7 +57,10 @@ object RssSyncService {
                 }
                 attempted++
                 when (val outcome = syncFeed(feed, repository, context)) {
-                    is FeedSyncOutcome.Synced -> inserted += outcome.insertedArticleIds
+                    is FeedSyncOutcome.Synced -> {
+                        inserted += outcome.insertedArticleIds
+                        synced += outcome
+                    }
                     is FeedSyncOutcome.Failed -> {
                         failures += outcome.failure
                         recordSyncFailure(repository, outcome.failure)
@@ -67,7 +71,8 @@ object RssSyncService {
                 insertedArticleIds = inserted,
                 failures = failures,
                 feedsAttempted = attempted,
-                trigger = trigger
+                trigger = trigger,
+                syncedFeeds = synced
             )
         }
 
@@ -86,9 +91,6 @@ object RssSyncService {
             val (parsedFeed, articles) = parser.parseFeed(feed.url, feed.id)
 
             if (parsedFeed == null) {
-                // The server answered, so lastUpdateTime moves; the document was unusable, which is
-                // reported as a permanent failure rather than passed off as an empty success.
-                repository.updateFeedLastUpdate(feed.id, attemptedAt)
                 return@withContext FeedSyncOutcome.Failed(
                     FeedSyncFailure(
                         feedId = feed.id,
@@ -99,31 +101,19 @@ object RssSyncService {
                 )
             }
 
-            // Updates description and lastUpdateTime only: the feed name the user saved is never
-            // replaced by the channel title found in the document. Reaching here is what clears any
-            // earlier error, so a recovered feed stops advertising an old problem.
-            repository.updateFeedSyncMetadata(
-                feedId = feed.id,
-                description = parsedFeed.description,
-                lastUpdateTime = attemptedAt
-            )
-
-            val insertedIds = articles.mapNotNull { article ->
-                // Upsert instead of insert-only: a known guid is refetched field by field so stale
-                // content or a previously wrong date is repaired, while id/isRead/isFavorite stay
-                // owned by the user. A non-positive result is a repaired row, not a new one.
-                repository.upsertArticleFromFetch(article).takeIf { it > 0L }
-            }
-
-            if (insertedIds.isNotEmpty()) {
-                NotificationService.showNotification(
-                    context,
-                    "New Articles",
-                    "${insertedIds.size} new article(s) from ${feed.name}",
-                    insertedIds.size
+            repository.withTransaction {
+                val savedFeed = requireNotNull(repository.getFeedById(feed.id)) { "Feed no longer exists" }
+                val isInitialImport = savedFeed.lastUpdateTime == 0L
+                val insertedIds = articles.mapNotNull { article ->
+                    repository.upsertArticleFromFetch(article).takeIf { it > 0L }
+                }
+                repository.updateFeedSyncMetadata(
+                    feedId = feed.id,
+                    description = parsedFeed.description,
+                    lastUpdateTime = attemptedAt
                 )
+                FeedSyncOutcome.Synced(insertedIds, savedFeed.id, savedFeed.getEffectiveDisplayName(), isInitialImport)
             }
-            FeedSyncOutcome.Synced(insertedIds)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: MalformedURLException) {

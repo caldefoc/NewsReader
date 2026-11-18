@@ -56,6 +56,8 @@ class RssSyncServiceBatchTest {
 
         val repository = mockk<NewsRepository>()
         coEvery { repository.getAllFeedsSync() } returns listOf(broken, healthy)
+        coEvery { repository.getFeedById(healthy.id) } returns healthy
+        coEvery { repository.withTransaction<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>().invoke() }
         coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
         coEvery { repository.updateFeedSyncMetadata(any(), any(), any()) } just Runs
         coEvery { repository.recordFeedSyncFailure(any(), any(), any()) } just Runs

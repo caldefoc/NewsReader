@@ -1,0 +1,231 @@
+package com.newsreader.ui
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Looper
+import android.widget.TextView
+import androidx.appcompat.widget.Toolbar
+import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.newsreader.data.database.NewsReaderDatabase
+import com.newsreader.service.FeedSyncOutcome
+import com.newsreader.service.NotificationService
+import com.newsreader.service.SyncResult
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import com.google.android.material.chip.Chip
+import com.newsreader.NewsReaderApplication
+import com.newsreader.R
+import com.newsreader.data.model.Article
+import com.newsreader.data.model.Feed
+import com.newsreader.data.repository.NewsRepository
+import com.newsreader.ui.adapter.ArticleAdapter
+import com.newsreader.ui.main.ArticleListViewModel
+import com.newsreader.ui.main.ArticleQuery
+import com.newsreader.work.SyncScheduler
+import io.mockk.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(application = NewsReaderApplication::class, sdk = [33])
+class NotificationNavigationTest {
+    private lateinit var app: NewsReaderApplication
+    private lateinit var repository: NewsRepository
+    private var originalRepository: Any? = null
+    private val repositoryField = NewsReaderApplication::class.java.getDeclaredField("repository\$delegate").apply { isAccessible = true }
+    private val articles = (1L..3L).map { Article(id = it, feedId = it, title = "Article $it", link = "https://example.com/$it", content = "<p>Local</p>") }
+
+    @Before fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        app = ApplicationProvider.getApplicationContext()
+        PreferenceManager.getDefaultSharedPreferences(app).edit().putBoolean("update_on_start", false).apply()
+        mockkStatic(androidx.work.WorkManager::class)
+        every { androidx.work.WorkManager.getInstance(any()) } returns mockk(relaxed = true)
+        mockkConstructor(SyncScheduler::class)
+        every { anyConstructed<SyncScheduler>().reconcileOnLaunch() } just Runs
+        repository = mockk()
+        every { repository.getAllArticles() } returns MutableStateFlow(articles)
+        every { repository.getArticlesByFeed(any()) } answers { flowOf(articles.filter { it.feedId == firstArg<Long>() }) }
+        every { repository.getAllFeeds() } returns flowOf((1L..3L).map { Feed(id = it, name = "Feed $it", url = "https://example.com/$it") })
+        coEvery { repository.getAllCategoriesSync() } returns emptyList()
+        coEvery { repository.getAllFeedsSync() } returns listOf(Feed(id = 1, name = "Feed", url = "https://example.com"))
+        coEvery { repository.getFeedById(any()) } answers { Feed(id = firstArg(), name = "Feed ${firstArg<Long>()}", displayName = "Source ${firstArg<Long>()}", url = "https://example.com") }
+        coEvery { repository.getArticleById(any()) } answers { articles.find { it.id == firstArg<Long>() } }
+        coEvery { repository.updateReadStatus(any(), any()) } just Runs
+        originalRepository = repositoryField.get(app)
+        repositoryField.set(app, lazyOf(repository))
+    }
+
+    @After fun tearDown() {
+        repositoryField.set(app, originalRepository)
+        unmockkAll()
+        Dispatchers.resetMain()
+    }
+
+    @Test fun coldMultiFeedIntentFiltersActualListAndRestoresWithoutReapplyingOldIntent() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java, target(1, 2, 2)).setup().visible()
+        try {
+            val activity = controller.get()
+            settle()
+            assertEquals(setOf(1L, 2L), displayedFeeds(activity))
+            assertEquals("Updated feeds", activity.supportActionBar!!.subtitle.toString())
+            assertEquals(ArticleQuery.Filter.ALL, viewModel(activity).query.value.filter)
+            viewModel(activity).setSource(ArticleQuery.Source.Feed(3))
+            activity.findViewById<Chip>(R.id.filterFavorites).isChecked = true
+            controller.recreate()
+            settle()
+            assertNotSame(activity, controller.get())
+            assertEquals(ArticleQuery.Source.Feed(3), viewModel(controller.get()).query.value.source)
+            assertEquals(ArticleQuery.Filter.FAVORITES, viewModel(controller.get()).query.value.filter)
+            assertTrue(controller.get().findViewById<Chip>(R.id.filterFavorites).isChecked)
+            assertEquals("Source 3", controller.get().supportActionBar!!.subtitle.toString())
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun multiFeedSourceSurvivesActivityRecreation() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java, target(1, 2)).setup().visible()
+        try {
+            settle()
+            val original = controller.get()
+            controller.recreate()
+            settle()
+            assertNotSame(original, controller.get())
+            assertEquals(ArticleQuery.Source.Feeds(listOf(1, 2)), viewModel(controller.get()).query.value.source)
+            assertEquals(setOf(1L, 2L), displayedFeeds(controller.get()))
+            assertEquals("Updated feeds", controller.get().supportActionBar!!.subtitle.toString())
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun warmIntentReplacesSourceAndFavoritesAndUpdatesStoredIntentAndSubtitle() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java, target(1, 2)).setup().visible()
+        try {
+            val activity = controller.get()
+            activity.findViewById<Chip>(R.id.filterFavorites).isChecked = true
+            val incoming = target(3)
+            controller.newIntent(incoming)
+            settle()
+            assertSame(incoming, activity.intent)
+            assertEquals(ArticleQuery.Source.Feed(3), viewModel(activity).query.value.source)
+            assertEquals(ArticleQuery.Filter.ALL, viewModel(activity).query.value.filter)
+            assertTrue(activity.findViewById<Chip>(R.id.filterAll).isChecked)
+            assertFalse(activity.findViewById<Chip>(R.id.filterFavorites).isChecked)
+            assertEquals("Source 3", activity.supportActionBar!!.subtitle.toString())
+            assertEquals(setOf(3L), displayedFeeds(activity))
+            controller.newIntent(target(1, 2))
+            settle()
+            assertEquals(setOf(1L, 2L), displayedFeeds(activity))
+            assertEquals("Updated feeds", activity.supportActionBar!!.subtitle.toString())
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun malformedEmptyAndNonpositivePayloadsNeverWidenExistingSelection() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            viewModel(activity).setSource(ArticleQuery.Source.Feed(3))
+            for (intent in listOf(target(), target(-1), target(0), target(1, -2),
+                Intent(app, MainActivity::class.java).putExtra("notification_feed_ids", "1,2"),
+                Intent(app, MainActivity::class.java))) {
+                controller.newIntent(intent)
+                settle()
+                assertEquals(ArticleQuery.Source.Feed(3), viewModel(activity).query.value.source)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun directArticleEntryMarksOnlyLoadedArticleRead() {
+        val controller = Robolectric.buildActivity(ArticleDetailActivity::class.java,
+            Intent(app, ArticleDetailActivity::class.java).putExtra("article_id", 2L)).setup().visible()
+        try {
+            settle()
+            assertEquals("Article 2", controller.get().findViewById<TextView>(R.id.articleTitle).text.toString())
+            coVerify(exactly = 1) { repository.updateReadStatus(2L, true) }
+            coVerify(exactly = 0) { repository.updateReadStatus(1L, any()) }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun notificationArticleMarkedUnreadStaysUnreadAfterRecreation() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val database = Room.inMemoryDatabaseBuilder(app, NewsReaderDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        try {
+            val realRepository = NewsRepository(database.categoryDao(), database.feedDao(), database.articleDao(), database)
+            repositoryField.set(app, lazyOf(realRepository))
+            val feedId = realRepository.insertFeed(Feed(name = "Feed", url = "https://example.com/rss"))
+            val articleId = realRepository.insertArticle(articles[1].copy(id = 0, feedId = feedId, isRead = false))
+            assertFalse(realRepository.getArticleById(articleId)!!.isRead)
+
+            PreferenceManager.getDefaultSharedPreferences(app).edit().putBoolean("notifications_enabled", true).apply()
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val manager = app.getSystemService(NotificationManager::class.java)
+            shadowOf(manager).setNotificationsEnabled(true)
+            manager.cancelAll()
+            NotificationService.createNotificationChannel(app)
+            NotificationService.showSyncNotification(app, SyncResult(syncedFeeds = listOf(
+                FeedSyncOutcome.Synced(listOf(articleId), feedId, "Feed", false)
+            )))
+            shadowOf(manager).allNotifications.single().contentIntent.send()
+            val intent = shadowOf(app).nextStartedActivity
+            assertEquals(ArticleDetailActivity::class.java.name, intent.component!!.className)
+            assertEquals(articleId, intent.getLongExtra("article_id", -1))
+            val controller = Robolectric.buildActivity(ArticleDetailActivity::class.java, intent).setup().visible()
+            try {
+                advanceUntilIdle()
+                settle()
+                assertTrue("notification entry marks the stored article read", realRepository.getArticleById(articleId)!!.isRead)
+                val activity = controller.get()
+                val menu = activity.findViewById<Toolbar>(R.id.toolbar).menu
+                assertTrue(activity.onOptionsItemSelected(menu.findItem(R.id.menu_mark_unread)))
+                advanceUntilIdle()
+                settle()
+                assertFalse("Mark unread updates the stored article", realRepository.getArticleById(articleId)!!.isRead)
+
+                controller.recreate()
+                advanceUntilIdle()
+                settle()
+                assertNotSame(activity, controller.get())
+                assertEquals("Article 2", controller.get().findViewById<TextView>(R.id.articleTitle).text.toString())
+                assertFalse("recreation must preserve explicit Mark unread", realRepository.getArticleById(articleId)!!.isRead)
+            } finally { controller.pause().stop().destroy() }
+        } finally { database.close() }
+    }
+
+    @Test fun missingArticleDoesNotMarkAnythingRead() {
+        val controller = Robolectric.buildActivity(ArticleDetailActivity::class.java,
+            Intent(app, ArticleDetailActivity::class.java).putExtra("article_id", 99L)).setup()
+        try {
+            settle()
+            coVerify(exactly = 0) { repository.updateReadStatus(any(), any()) }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private fun target(vararg ids: Long) = Intent(app, MainActivity::class.java).putExtra("notification_feed_ids", ids)
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+    private fun viewModel(activity: MainActivity) = MainActivity::class.java.getDeclaredField("articleListViewModel")
+        .apply { isAccessible = true }.get(activity) as ArticleListViewModel
+    private fun displayedFeeds(activity: MainActivity): Set<Long> =
+        (activity.findViewById<RecyclerView>(R.id.articlesRecyclerView).adapter as ArticleAdapter).currentList.map { it.feedId }.toSet()
+}
