@@ -139,7 +139,9 @@ class CleanupWorkerTest {
      */
     private suspend fun seed() {
         val repository = application.repository
-        val feedId = repository.insertFeed(Feed(name = "Cleanup feed", url = "https://example.com/rss"))
+        // The comparison re-seeds articles, not a second subscription to the same URL.
+        val feedId = repository.getFeedByUrl("https://example.com/rss")?.id
+            ?: repository.insertFeed(Feed(name = "Cleanup feed", url = "https://example.com/rss"))
         val now = System.currentTimeMillis()
         val expired = now - 10 * DAY_MILLIS
         repository.insertArticles(

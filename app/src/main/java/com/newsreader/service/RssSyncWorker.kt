@@ -47,7 +47,7 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 inputData.getLong(EXTRA_FEED_ID, NO_FEED_ID)
             }
 
-            if (feedId != NO_FEED_ID) syncOneFeed(app, feedId) else syncEveryFeed(app, trigger)
+            if (feedId != NO_FEED_ID) syncOneFeed(app, feedId, trigger) else syncEveryFeed(app, trigger)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -65,24 +65,33 @@ class RssSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         result
     }
 
-    private suspend fun syncOneFeed(app: NewsReaderApplication, feedId: Long): Result {
+    private suspend fun syncOneFeed(app: NewsReaderApplication, feedId: Long, trigger: SyncTrigger): Result {
         val repository = app.repository
         val feed = repository.getFeedById(feedId)
             ?: return Result.failure(workDataOf(EXTRA_FEED_ID to feedId))
 
         return when (val outcome = RssSyncService.syncFeed(feed, repository, applicationContext)) {
-            is FeedSyncOutcome.Synced -> Result.success(
-                workDataOf(
+            is FeedSyncOutcome.Synced -> {
+                NotificationService.showSyncNotification(applicationContext, SyncResult(
+                    insertedArticleIds = outcome.insertedArticleIds,
+                    feedsAttempted = 1,
+                    trigger = trigger,
+                    syncedFeeds = listOf(outcome)
+                ))
+                Result.success(workDataOf(
                     EXTRA_FEED_ID to feedId,
                     EXTRA_ARTICLES_INSERTED to outcome.insertedArticleIds.size
-                )
-            )
+                ))
+            }
             is FeedSyncOutcome.Failed -> reportFailure(feedId, outcome.failure)
         }
     }
 
-    private suspend fun syncEveryFeed(app: NewsReaderApplication, trigger: SyncTrigger): Result =
-        verdictFor(RssSyncService.syncAllFeeds(applicationContext, app.repository, trigger))
+    private suspend fun syncEveryFeed(app: NewsReaderApplication, trigger: SyncTrigger): Result {
+        val result = RssSyncService.syncAllFeeds(applicationContext, app.repository, trigger)
+        NotificationService.showSyncNotification(applicationContext, result)
+        return verdictFor(result)
+    }
 
     private suspend fun reportFailure(feedId: Long, failure: FeedSyncFailure): Result {
         RssSyncService.recordSyncFailure(

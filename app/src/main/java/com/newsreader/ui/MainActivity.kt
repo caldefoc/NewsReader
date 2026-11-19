@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )[ArticleListViewModel::class.java]
+        if (savedInstanceState == null) applyNotificationSource(intent)
 
         setupToolbar()
         setupDrawer()
@@ -93,6 +94,27 @@ class MainActivity : AppCompatActivity() {
         setupFab()
         restoreSourceSubtitle()
         observeArticles()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (applyNotificationSource(intent)) {
+            findViewById<Chip>(R.id.filterAll).isChecked = true
+            restoreSourceSubtitle()
+        }
+    }
+
+    private fun applyNotificationSource(intent: Intent): Boolean {
+        val ids = intent.getLongArrayExtra(EXTRA_NOTIFICATION_FEED_IDS) ?: return false
+        if (ids.isEmpty() || ids.any { it <= 0L }) return false
+        val distinct = ids.distinct()
+        articleListViewModel.setSource(
+            if (distinct.size == 1) ArticleQuery.Source.Feed(distinct.single())
+            else ArticleQuery.Source.Feeds(distinct)
+        )
+        articleListViewModel.setFilter(ArticleQuery.Filter.ALL)
+        return true
     }
 
     private fun setupToolbar() {
@@ -397,6 +419,7 @@ class MainActivity : AppCompatActivity() {
             ArticleQuery.Source.Uncategorized -> {
                 supportActionBar?.subtitle = getString(R.string.uncategorized)
             }
+            is ArticleQuery.Source.Feeds -> supportActionBar?.subtitle = "Updated feeds"
             is ArticleQuery.Source.Feed -> lifecycleScope.launch {
                 val title = repository.getFeedById(source.id)?.getEffectiveDisplayName()
                     ?: getString(R.string.feeds)
@@ -515,6 +538,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_NOTIFICATION_FEED_IDS = "notification_feed_ids"
+
         /**
          * The text of the main screen's sync status line, or `null` when there is nothing honest to say.
          *

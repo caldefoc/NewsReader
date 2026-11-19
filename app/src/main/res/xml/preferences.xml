@@ -54,19 +54,10 @@
             app:summary="Show notifications for new articles"
             app:defaultValue="true" />
         
-        <SwitchPreferenceCompat
-            app:key="notification_sound"
-            app:title="Notification Sound"
-            app:summary="Play sound for notifications"
-            app:defaultValue="true"
-            app:dependency="notifications_enabled" />
-        
-        <SwitchPreferenceCompat
-            app:key="notification_vibrate"
-            app:title="Vibrate"
-            app:summary="Vibrate for notifications"
-            app:defaultValue="true"
-            app:dependency="notifications_enabled" />
+        <Preference
+            app:key="notification_settings"
+            app:title="Android Notification Settings"
+            app:summary="Manage notification permission, sound, and vibration in Android settings" />
     </PreferenceCategory>
     
     <PreferenceCategory 

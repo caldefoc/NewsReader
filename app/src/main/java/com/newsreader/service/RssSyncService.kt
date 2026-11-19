@@ -7,6 +7,8 @@ import android.util.Log
 import com.newsreader.data.model.Feed
 import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.data.repository.NewsRepository
+import com.newsreader.data.remote.FeedFetchException
+import com.newsreader.data.remote.FeedUrlPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,6 +50,7 @@ object RssSyncService {
             }
 
             val inserted = mutableListOf<Long>()
+            val synced = mutableListOf<FeedSyncOutcome.Synced>()
             val failures = mutableListOf<FeedSyncFailure>()
             var attempted = 0
             feeds.forEach { feed ->
@@ -56,7 +59,10 @@ object RssSyncService {
                 }
                 attempted++
                 when (val outcome = syncFeed(feed, repository, context)) {
-                    is FeedSyncOutcome.Synced -> inserted += outcome.insertedArticleIds
+                    is FeedSyncOutcome.Synced -> {
+                        inserted += outcome.insertedArticleIds
+                        synced += outcome
+                    }
                     is FeedSyncOutcome.Failed -> {
                         failures += outcome.failure
                         recordSyncFailure(repository, outcome.failure)
@@ -67,7 +73,8 @@ object RssSyncService {
                 insertedArticleIds = inserted,
                 failures = failures,
                 feedsAttempted = attempted,
-                trigger = trigger
+                trigger = trigger,
+                syncedFeeds = synced
             )
         }
 
@@ -86,9 +93,6 @@ object RssSyncService {
             val (parsedFeed, articles) = parser.parseFeed(feed.url, feed.id)
 
             if (parsedFeed == null) {
-                // The server answered, so lastUpdateTime moves; the document was unusable, which is
-                // reported as a permanent failure rather than passed off as an empty success.
-                repository.updateFeedLastUpdate(feed.id, attemptedAt)
                 return@withContext FeedSyncOutcome.Failed(
                     FeedSyncFailure(
                         feedId = feed.id,
@@ -99,52 +103,35 @@ object RssSyncService {
                 )
             }
 
-            // Updates description and lastUpdateTime only: the feed name the user saved is never
-            // replaced by the channel title found in the document. Reaching here is what clears any
-            // earlier error, so a recovered feed stops advertising an old problem.
-            repository.updateFeedSyncMetadata(
-                feedId = feed.id,
-                description = parsedFeed.description,
-                lastUpdateTime = attemptedAt
-            )
-
-            val insertedIds = articles.mapNotNull { article ->
-                // Upsert instead of insert-only: a known guid is refetched field by field so stale
-                // content or a previously wrong date is repaired, while id/isRead/isFavorite stay
-                // owned by the user. A non-positive result is a repaired row, not a new one.
-                repository.upsertArticleFromFetch(article).takeIf { it > 0L }
-            }
-
-            if (insertedIds.isNotEmpty()) {
-                NotificationService.showNotification(
-                    context,
-                    "New Articles",
-                    "${insertedIds.size} new article(s) from ${feed.name}",
-                    insertedIds.size
+            repository.withTransaction {
+                val savedFeed = requireNotNull(repository.getFeedById(feed.id)) { "Feed no longer exists" }
+                val isInitialImport = savedFeed.lastUpdateTime == 0L
+                val insertedIds = articles.mapNotNull { article ->
+                    repository.upsertArticleFromFetch(article).takeIf { it > 0L }
+                }
+                repository.updateFeedSyncMetadata(
+                    feedId = feed.id,
+                    description = parsedFeed.description,
+                    lastUpdateTime = attemptedAt
                 )
+                FeedSyncOutcome.Synced(insertedIds, savedFeed.id, savedFeed.getEffectiveDisplayName(), isInitialImport)
             }
-            FeedSyncOutcome.Synced(insertedIds)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (error: FeedFetchException) {
+            Log.e("RssSyncService", "Transport error at ${FeedUrlPolicy.safeHost(feed.url)}: ${error.reason}")
+            failed(feed, error.message ?: "Could not read the feed",
+                if (error.retryable) FeedSyncFailure.Kind.TRANSIENT else FeedSyncFailure.Kind.PERMANENT)
         } catch (error: MalformedURLException) {
-            // A saved URL that cannot be parsed will fail identically on every retry, so it must not
-            // consume the exponential backoff a genuinely unreachable server would need.
-            Log.e("RssSyncService", "Invalid URL for feed: ${feed.name}", error)
+            // Retain compatibility with callers that supply a legacy parser.
+            Log.e("RssSyncService", "Invalid feed address at ${FeedUrlPolicy.safeHost(feed.url)}")
             failed(feed, "That address is not a valid URL", FeedSyncFailure.Kind.PERMANENT)
         } catch (error: IOException) {
-            Log.e("RssSyncService", "Network error syncing feed: ${feed.name}", error)
-            failed(
-                feed,
-                error.message?.takeIf { it.isNotBlank() } ?: "Could not reach the feed",
-                FeedSyncFailure.Kind.TRANSIENT
-            )
+            Log.e("RssSyncService", "Network error syncing feed at ${FeedUrlPolicy.safeHost(feed.url)}")
+            failed(feed, "Could not reach the feed", FeedSyncFailure.Kind.TRANSIENT)
         } catch (error: Exception) {
-            Log.e("RssSyncService", "Error syncing feed: ${feed.name}", error)
-            failed(
-                feed,
-                error.message?.takeIf { it.isNotBlank() } ?: "Could not read the feed",
-                FeedSyncFailure.Kind.PERMANENT
-            )
+            Log.e("RssSyncService", "Error syncing feed at ${FeedUrlPolicy.safeHost(feed.url)}")
+            failed(feed, "Could not read the feed", FeedSyncFailure.Kind.PERMANENT)
         }
     }
 

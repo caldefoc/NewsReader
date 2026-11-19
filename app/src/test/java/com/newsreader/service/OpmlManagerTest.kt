@@ -1,7 +1,6 @@
 package com.newsreader.service
 
 import android.content.Context
-import android.os.Environment
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.newsreader.data.dao.FeedDao
@@ -9,14 +8,11 @@ import com.newsreader.data.database.NewsReaderDatabase
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
 import com.newsreader.data.repository.NewsRepository
-import io.mockk.every
-import io.mockk.mockkObject
 import io.mockk.unmockkAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -26,7 +22,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
@@ -69,14 +64,6 @@ class OpmlManagerTest {
     }
 
     private fun parseOf(xml: String): OpmlImport = OpmlManager.parseOpml(stream(xml))
-
-    /** Names of the export files sitting in the (shadow) public Downloads directory right now. */
-    private fun exportedOpmlFiles(): Set<String> {
-        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        return downloads.listFiles()?.mapNotNull { file ->
-            file.name.takeIf { it.startsWith("newsreader_export_") && it.endsWith(".opml") }
-        }?.toSet().orEmpty()
-    }
 
     // ------------------------------------------------------------------ parse: hierarchy
 
@@ -465,6 +452,60 @@ class OpmlManagerTest {
             OpmlCategory(name = categoryName, path = categoryPath.subList(0, index + 1).toList())
         }
     )
+
+    @Test
+    fun importNormalizesStorageAndSkipsLegacyAndDocumentVariants() = runBlocking {
+        database.feedDao().insertFeed(Feed(name = "Legacy", url = "HTTPS://Example.COM:443/feed/#old"))
+        database.feedDao().insertFeed(Feed(name = "Broken legacy", url = "https:///broken"))
+        val result = OpmlManager.importOpml(OpmlImport(feeds = listOf(
+            OpmlFeed("Duplicate", "https://example.com/feed"),
+            OpmlFeed("New", " HTTPS://User:pw@Other.COM:443/a/../feed/?token=x/#fragment "),
+            OpmlFeed("Repeated", "https://User:pw@other.com/feed?token=x/"),
+            OpmlFeed("Other query", "https://User:pw@other.com/feed?token=x"),
+            OpmlFeed("LAN", "http://192.168.1.2/rss")
+        )), repositoryWith())
+        assertEquals(3, result.imported)
+        assertEquals(2, result.skipped)
+        assertEquals(0, result.failed)
+        assertEquals("https://User:pw@other.com/feed/?token=x/",
+            database.feedDao().getAllFeedsSync().single { it.name == "New" }.url)
+    }
+
+    @Test
+    fun importRoundTripPreservesQueryBytesOrderAndFetchSlashIdentity() = runBlocking {
+        val urls = listOf(
+            "https://example.com/feed/?token=a%2Fb&token=c+z",
+            "https://example.com/feed?token=c+z&token=a%2Fb",
+            "https://example.com/feed?token=a%2Fb&token=c%20z",
+            "https://example.com/feed?token=a%2Fb&token=c+z/"
+        )
+        val feeds = urls.mapIndexed { index, url -> Feed(name = "Feed $index", url = url) } +
+            Feed(name = "Duplicate", url = "HTTPS://Example.COM:443/feed?token=a%2Fb&token=c+z#ignored")
+        val result = OpmlManager.importOpml(parseOf(writeToString(feeds, emptyList())), repositoryWith())
+        assertEquals(4, result.imported)
+        assertEquals(1, result.skipped)
+        assertEquals(0, result.failed)
+        val stored = database.feedDao().getAllFeedsSync().sortedBy { it.id }
+        assertEquals(urls, stored.map { it.url })
+        assertEquals(urls, parseOf(writeToString(stored, emptyList())).feeds.map { it.url })
+        val repeated = OpmlManager.importOpml(parseOf(writeToString(stored, emptyList())), repositoryWith())
+        assertEquals(0, repeated.imported)
+        assertEquals(4, repeated.skipped)
+        assertEquals(0, repeated.failed)
+    }
+
+    @Test
+    fun importRejectsHostlessAndUnsafeAddressesWithoutLeakingUrls() = runBlocking {
+        val invalid = listOf("https:///secret", "https://", "https://?token=secret", "file:///secret", "javascript:secret", "not a url")
+        val result = OpmlManager.importOpml(OpmlImport(feeds = invalid.map {
+            OpmlFeed("Invalid", it, categoryPath = listOf("Not created"))
+        }), repositoryWith())
+        assertEquals(0, result.imported)
+        assertEquals(invalid.size, result.failed)
+        assertTrue(result.failures.none { it.contains("secret") })
+        assertTrue(database.feedDao().getAllFeedsSync().isEmpty())
+        assertTrue(database.categoryDao().getAllCategoriesSync().isEmpty())
+    }
 
     @Test
     fun importReportsImportedSkippedAndFailedCounts() = runBlocking {
@@ -869,36 +910,7 @@ class OpmlManagerTest {
         assertEquals("Imported 1, skipped 0, failed 0", summary)
     }
 
-    // ------------------------------------------------------------------ export: a failed write cleans up
-
-    @Test
-    fun failedExportLeavesNoTruncatedFileBehind() = runBlocking {
-        // Positive control: under Robolectric the public Downloads directory is a writable shadow dir,
-        // so the file the failing call creates really is the one this test has to look for.
-        val control = OpmlManager.exportOpml(
-            feeds = listOf(Feed(id = 1, name = "Ars", url = "https://ars.example.com/rss")),
-            categories = listOf(Category(id = 1, name = "Tech"))
-        )
-        assertNotNull("a successful export must still land in Downloads and return its path", control)
-        assertTrue("the control export must exist", File(control!!).exists())
-        File(control).delete()
-
-        mockkObject(OpmlManager)
-        every { OpmlManager.writeOpml(any(), any(), any()) } throws IOException("simulated disk full")
-
-        val exportedBefore = exportedOpmlFiles()
-        val path = OpmlManager.exportOpml(
-            feeds = listOf(Feed(id = 2, name = "Crunch", url = "https://crunch.example.com/rss")),
-            categories = emptyList()
-        )
-
-        assertNull("a failed export must not report a path", path)
-        assertEquals(
-            "a half-written export must not stay in the user's Downloads folder",
-            exportedBefore,
-            exportedOpmlFiles()
-        )
-    }
+    // ------------------------------------------------------------------ export: resolver contract lives in OpmlManagerExportTest
 }
 
 /** Delegates to a real Room DAO but fails the second insert so rollback can be observed. */

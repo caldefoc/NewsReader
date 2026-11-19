@@ -51,7 +51,7 @@ class RssSyncWorkerSyncResultTest {
         defaultPrefs = PreferenceManager.getDefaultSharedPreferences(application)
         defaultPrefs.edit().clear().apply()
         mockkObject(NotificationService)
-        every { NotificationService.showNotification(any(), any(), any(), any()) } returns Unit
+        every { NotificationService.showSyncNotification(any(), any()) } returns Unit
     }
 
     @After
@@ -207,14 +207,16 @@ class RssSyncWorkerSyncResultTest {
 
         assertTrue("expected retry, was $result", result is ListenableWorker.Result.Retry)
         val stored = application.repository.getFeedById(feed.id)!!
-        assertEquals("timeout", stored.lastSyncError)
+        assertEquals("Could not reach the feed", stored.lastSyncError)
         assertTrue("an attempt must be stamped even though it failed", stored.lastSyncAttemptTime > 0L)
         assertEquals("a failed fetch is not an update", 0L, stored.lastUpdateTime)
     }
 
     @Test
     fun anUnparsableUrlBecomesAFailureCarryingTheReason() = runBlocking {
-        val feed = insertFeed("Not a url", "not-a-url")
+        // Only legacy rows can contain malformed URLs now; new repository writes reject them.
+        val id = application.database.feedDao().insertFeed(Feed(name = "Not a url", url = "not-a-url"))
+        val feed = application.repository.getFeedById(id)!!
         RssSyncService.parser = mockk<RssParser>().also {
             coEvery { it.parseFeed(feed.url, feed.id) } throws MalformedURLException("no protocol")
         }

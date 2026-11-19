@@ -1,11 +1,19 @@
 package com.newsreader.ui
 
+import android.Manifest
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.*
 import androidx.preference.PreferenceManager
@@ -14,14 +22,30 @@ import com.newsreader.R
 import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.work.CleanupWorker
 import com.newsreader.work.SyncScheduler
+import com.newsreader.service.NotificationService
 import com.newsreader.service.OpmlManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class SettingsFragment : PreferenceFragmentCompat(), 
     SharedPreferences.OnSharedPreferenceChangeListener {
     
     private lateinit var repository: com.newsreader.data.repository.NewsRepository
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        setNotificationsEnabled(granted)
+    }
+    // Registered unconditionally and in a fixed order so a picker result still reaches its callback
+    // after the activity is recreated while the picker is open.
+    private val exportOpmlPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { uri ->
+        if (uri != null) exportOpmlTo(uri)
+    }
+    private val importOpmlPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importOpmlFrom(uri)
+    }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         try {
@@ -40,9 +64,32 @@ class SettingsFragment : PreferenceFragmentCompat(),
     override fun onResume() {
         super.onResume()
         preferenceScreen.sharedPreferences?.registerOnSharedPreferenceChangeListener(this)
+        refreshNotificationState()
     }
 
     private fun setupPreferences() {
+        findPreference<SwitchPreferenceCompat>("notifications_enabled")?.let { preference ->
+            preference.isPersistent = false
+            preference.setOnPreferenceChangeListener { _, value ->
+                if (value == true && !hasNotificationPermission()) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    setNotificationsEnabled(value as Boolean)
+                }
+                false
+            }
+        }
+        findPreference<Preference>("notification_settings")?.setOnPreferenceClickListener {
+            val ctx = requireContext()
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+            }
+            startActivity(intent)
+            true
+        }
+
         // Set summary providers for ListPreferences to avoid null pointer exceptions
         findPreference<ListPreference>("update_interval")?.let { pref ->
             pref.summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
@@ -136,6 +183,32 @@ class SettingsFragment : PreferenceFragmentCompat(),
         }
     }
 
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun setNotificationsEnabled(enabled: Boolean) {
+        preferenceManager.sharedPreferences?.edit()?.putBoolean("notifications_enabled", enabled)?.apply()
+        refreshNotificationState()
+    }
+
+    private fun refreshNotificationState() {
+        val ctx = requireContext()
+        val preference = findPreference<SwitchPreferenceCompat>("notifications_enabled") ?: return
+        val hasPermission = hasNotificationPermission()
+        val systemEnabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        val channelEnabled = NotificationService.isChannelEnabled(ctx)
+        val appEnabled = SettingsRepository(ctx).notificationsEnabled
+        preference.isChecked = appEnabled && hasPermission && systemEnabled && channelEnabled
+        preference.summary = when {
+            !hasPermission -> "Notification permission not granted. Enable notifications to allow access, or use Android notification settings."
+            !systemEnabled -> "Notifications are disabled in Android notification settings."
+            !channelEnabled -> "The articles channel is disabled in Android notification settings."
+            !appEnabled -> "Notifications are turned off in this app."
+            else -> "Show notifications for new articles"
+        }
+    }
+
     private fun showTimePicker() {
         val calendar = Calendar.getInstance()
         val hour = calendar.get(Calendar.HOUR_OF_DAY)
@@ -154,28 +227,48 @@ class SettingsFragment : PreferenceFragmentCompat(),
     }
 
     private fun importOpml() {
-        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-        }
-        startActivityForResult(Intent.createChooser(intent, "Select OPML file"), 100)
+        // Providers disagree on the MIME type they report for .opml, so accept anything and let the
+        // parser decide whether the picked document is really OPML.
+        importOpmlPicker.launch(arrayOf("*/*"))
     }
 
     private fun exportOpml() {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        exportOpmlPicker.launch("newsreader_export_$stamp.opml")
+    }
+
+    private fun exportOpmlTo(uri: Uri) {
         val ctx = requireContext()
         lifecycleScope.launch {
             try {
                 val feeds = repository.getAllFeedsSync()
                 val categories = repository.getAllCategoriesSync()
-                val filePath = OpmlManager.exportOpml(feeds, categories)
-                if (filePath != null) {
-                    Toast.makeText(ctx, "OPML exported to Downloads folder\n$filePath", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(ctx, "Failed to export OPML", Toast.LENGTH_SHORT).show()
-                }
+                OpmlManager.exportOpml(ctx, uri, feeds, categories)
+                Toast.makeText(ctx, "OPML exported", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("SettingsFragment", "Error exporting OPML", e)
-                Toast.makeText(ctx, "Failed to export OPML: ${e.message}", Toast.LENGTH_SHORT).show()
+                android.util.Log.e("SettingsFragment", "OPML export failed", e)
+                Toast.makeText(ctx, "Failed to export OPML", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun importOpmlFrom(uri: Uri) {
+        val ctx = requireContext()
+        lifecycleScope.launch {
+            try {
+                val result = OpmlManager.importOpml(ctx, uri, repository)
+                Toast.makeText(
+                    ctx,
+                    OpmlManager.formatImportSummary(result),
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsFragment", "OPML import failed", e)
+                Toast.makeText(ctx, "Failed to import OPML", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -197,31 +290,6 @@ class SettingsFragment : PreferenceFragmentCompat(),
             } catch (e: Exception) {
                 android.util.Log.e("SettingsFragment", "Error cleaning cache", e)
                 Toast.makeText(ctx, "Error cleaning cache: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 100 && data != null) {
-            val ctx = requireContext()
-            val uri = data.data
-            if (uri == null) {
-                Toast.makeText(ctx, "No OPML file selected", Toast.LENGTH_SHORT).show()
-                return
-            }
-            lifecycleScope.launch {
-                try {
-                    val result = OpmlManager.importOpml(ctx, uri, repository)
-                    Toast.makeText(
-                        ctx,
-                        OpmlManager.formatImportSummary(result),
-                        Toast.LENGTH_LONG
-                    ).show()
-                } catch (e: Exception) {
-                    android.util.Log.e("SettingsFragment", "Error importing OPML", e)
-                    Toast.makeText(ctx, "Failed to import OPML: ${e.message}", Toast.LENGTH_LONG).show()
-                }
             }
         }
     }

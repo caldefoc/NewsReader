@@ -1,11 +1,18 @@
 package com.newsreader.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebSettingsCompat
@@ -13,7 +20,13 @@ import androidx.webkit.WebViewFeature
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.service.RssParser
+import com.newsreader.service.reader.HtmlSanitizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 
 class ArticleDetailActivity : AppCompatActivity() {
     private lateinit var repository: com.newsreader.data.repository.NewsRepository
@@ -21,6 +34,8 @@ class ArticleDetailActivity : AppCompatActivity() {
     private var articleLink: String = ""
     private var articleTitle: String = ""
     private var isFavorite: Boolean = false
+    private lateinit var webView: WebView
+    private var readerDestroyed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,72 +45,104 @@ class ArticleDetailActivity : AppCompatActivity() {
         articleId = intent.getLongExtra("article_id", -1)
         
         setupToolbar()
-        setupShareFab()
-        loadArticle()
+        webView = findViewById(R.id.articleWebView)
+        configureWebView()
+        loadArticle(markRead = savedInstanceState == null)
     }
-    
-    private fun setupShareFab() {
-        findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.fabShare)
-            .setOnClickListener {
-                shareArticle()
+
+    @Suppress("DEPRECATION")
+    private fun configureWebView() {
+        webView.settings.apply {
+            javaScriptEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
+                WebSettingsCompat.setSafeBrowsingEnabled(this, true)
             }
+        }
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                // The legacy callback has no frame metadata; only HTTP(S) can leave the reader.
+                openInBrowser(url)
+                return true
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.isForMainFrame) openInBrowser(request.url.toString())
+                return true
+            }
+
+            override fun shouldInterceptRequest(view: WebView, url: String): WebResourceResponse? =
+                blockedResource(url)
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                blockedResource(request.url.toString())
+        }
     }
+
+    private fun blockedResource(url: String): WebResourceResponse? =
+        if (HtmlSanitizer.validatedArticleUrl(url) != null) null
+        else WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
 
     private fun setupToolbar() {
         val toolbar = findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        supportActionBar?.setTitle(R.string.app_name)
     }
 
-    private fun loadArticle() {
+    private fun loadArticle(markRead: Boolean) {
         lifecycleScope.launch {
             val article = repository.getArticleById(articleId)
+            ensureActive()
             article?.let {
+                if (markRead) repository.updateReadStatus(it.id, true)
+                ensureActive()
                 articleTitle = it.title
                 articleLink = it.link
                 isFavorite = it.isFavorite
-                supportActionBar?.title = it.title
                 invalidateOptionsMenu() // Update menu icons
                 
                 findViewById<android.widget.TextView>(R.id.articleTitle).text = it.title
                 
                 val feed = repository.getFeedById(it.feedId)
+                ensureActive()
                 findViewById<android.widget.TextView>(R.id.articleSource).text = feed?.getEffectiveDisplayName() ?: "Unknown"
                 findViewById<android.widget.TextView>(R.id.articleDate).text = formatDate(it.pubDate)
-                
-                val webView = findViewById<android.webkit.WebView>(R.id.articleWebView)
-                webView.settings.javaScriptEnabled = true
-                webView.settings.loadWithOverviewMode = true
-                webView.settings.useWideViewPort = true
-                webView.webViewClient = WebViewClient()
-                
-                // Load content
-                val content = if (it.content.isNotEmpty()) {
-                    wrapHtml(it.title, it.content)
+
+                // Preserve content/description/fetch precedence and store fetched content unchanged.
+                val rawContent = if (it.content.isNotEmpty()) {
+                    it.content
                 } else if (it.description.isNotEmpty()) {
-                    wrapHtml(it.title, it.description)
+                    it.description
+                } else if (feed?.retrieveFullText == true && it.link.isNotEmpty()) {
+                    val fullContent = RssParser().fetchFullContent(it.link)
+                    ensureActive()
+                    if (fullContent.isNotEmpty()) repository.updateContent(it.id, fullContent)
+                    fullContent
                 } else {
-                    // Fetch full content if needed
-                    val feedForContent = repository.getFeedById(it.feedId)
-                    if (feedForContent?.retrieveFullText == true && it.link.isNotEmpty()) {
-                        val fullContent = RssParser().fetchFullContent(it.link)
-                        if (fullContent.isNotEmpty()) {
-                            repository.updateContent(it.id, fullContent)
-                            wrapHtml(it.title, fullContent)
-                        } else {
-                            wrapHtml(it.title, it.description)
-                        }
-                    } else {
-                        wrapHtml(it.title, it.description)
-                    }
+                    it.description
                 }
-                
-                webView.loadDataWithBaseURL(null, content, "text/html", "UTF-8", null)
+                val sanitized = withContext(Dispatchers.Default) {
+                    HtmlSanitizer.sanitize(rawContent, it.link)
+                }
+                ensureActive()
+                if (!readerDestroyed) {
+                    webView.loadDataWithBaseURL(HtmlSanitizer.validatedArticleUrl(it.link),
+                        wrapHtml(sanitized), "text/html", "UTF-8", null)
+                }
             }
         }
     }
 
-    private fun wrapHtml(title: String, content: String): String {
+    private fun wrapHtml(content: String): String {
         // Check if dark mode is enabled
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
         val darkMode = prefs.getBoolean("dark_mode", false)
@@ -148,7 +195,7 @@ class ArticleDetailActivity : AppCompatActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
             android.R.id.home -> {
-                finish()
+                onBackPressedDispatcher.onBackPressed()
                 true
             }
             R.id.menu_share -> {
@@ -199,10 +246,29 @@ class ArticleDetailActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(shareIntent, getString(R.string.share_article)))
     }
 
-    private fun openInBrowser() {
-        if (articleLink.isNotEmpty()) {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(articleLink))
-            startActivity(intent)
+    private fun openInBrowser(url: String = articleLink) {
+        if (readerDestroyed || isFinishing) return
+        val safeUrl = HtmlSanitizer.validatedArticleUrl(url)
+        if (safeUrl == null) {
+            Toast.makeText(this, "This link cannot be opened safely.", Toast.LENGTH_SHORT).show()
+            return
         }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "No browser is available to open this link.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onDestroy() {
+        readerDestroyed = true
+        // Lifecycle's automatic cancellation occurs in super; cancel before destroying the view.
+        lifecycleScope.cancel()
+        if (::webView.isInitialized) {
+            webView.stopLoading()
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
+        super.onDestroy()
     }
 }

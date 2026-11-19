@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="database" path="newsreader_database" />
+        <include domain="database" path="newsreader_database-wal" />
+        <include domain="database" path="newsreader_database-journal" />
+        <include domain="sharedpref" path="com.newsreader_preferences.xml" />
+        <include domain="sharedpref" path="sync_notifications.xml" />
+        <include domain="sharedpref" path="settings.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="database" path="newsreader_database" />
+        <include domain="database" path="newsreader_database-wal" />
+        <include domain="database" path="newsreader_database-journal" />
+        <include domain="sharedpref" path="com.newsreader_preferences.xml" />
+        <include domain="sharedpref" path="sync_notifications.xml" />
+        <include domain="sharedpref" path="settings.xml" />
+    </device-transfer>
+</data-extraction-rules>

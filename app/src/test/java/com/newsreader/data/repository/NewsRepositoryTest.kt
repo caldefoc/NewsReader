@@ -161,7 +161,8 @@ class NewsRepositoryTest {
     @Test
     fun insertFeedDelegatesToDao() = runBlocking {
         val feed = Feed(name = "New", url = "http://new.com")
-        coEvery { feedDao.insertFeed(feed) } returns 10L
+        coEvery { feedDao.getAllFeedsSync() } returns emptyList()
+        coEvery { feedDao.insertFeed(feed.copy(url = "http://new.com/")) } returns 10L
 
         assertEquals(10L, repository.insertFeed(feed))
     }
@@ -169,10 +170,12 @@ class NewsRepositoryTest {
     @Test
     fun updateFeedDelegatesToDao() = runBlocking {
         val feed = Feed(id = 1, name = "Upd", url = "http://upd.com")
-        coEvery { feedDao.updateFeed(feed) } just Runs
+        val normalized = feed.copy(url = "http://upd.com/")
+        coEvery { feedDao.getAllFeedsSync() } returns listOf(feed)
+        coEvery { feedDao.updateFeed(normalized) } just Runs
 
         repository.updateFeed(feed)
-        coVerify { feedDao.updateFeed(feed) }
+        coVerify { feedDao.updateFeed(normalized) }
     }
 
     @Test

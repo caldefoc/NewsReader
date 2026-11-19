@@ -28,7 +28,9 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_settings)
         
         setupToolbar()
-        setupPreferences()
+        if (savedInstanceState == null) {
+            setupPreferences()
+        }
     }
 
     private fun setupToolbar() {

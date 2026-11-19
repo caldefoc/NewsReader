@@ -56,6 +56,8 @@ class RssSyncServiceBatchTest {
 
         val repository = mockk<NewsRepository>()
         coEvery { repository.getAllFeedsSync() } returns listOf(broken, healthy)
+        coEvery { repository.getFeedById(healthy.id) } returns healthy
+        coEvery { repository.withTransaction<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>().invoke() }
         coEvery { repository.updateFeedLastUpdate(any(), any()) } just Runs
         coEvery { repository.updateFeedSyncMetadata(any(), any(), any()) } just Runs
         coEvery { repository.recordFeedSyncFailure(any(), any(), any()) } just Runs
@@ -93,7 +95,7 @@ class RssSyncServiceBatchTest {
         )
         assertEquals(2, result.feedsAttempted)
         // Recording is the batch's job, not the primitive's, so exactly the one failed feed is stamped.
-        coVerify(exactly = 1) { repository.recordFeedSyncFailure(broken.id, any(), "404 Not Found") }
+        coVerify(exactly = 1) { repository.recordFeedSyncFailure(broken.id, any(), "Could not reach the feed") }
         coVerify(exactly = 0) { repository.recordFeedSyncFailure(healthy.id, any(), any()) }
     }
 

@@ -22,6 +22,9 @@ import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import com.newsreader.data.remote.FeedFetchException
+import com.newsreader.data.remote.FeedUrlPolicy
+import com.newsreader.data.repository.DuplicateFeedUrlException
 import com.newsreader.service.RssSyncWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -167,8 +170,14 @@ class AddFeedDialog : DialogFragment() {
 
     private fun feedFromControls(showValidationError: Boolean): Feed? {
         val name = nameEdit.text.toString()
-        val url = urlEdit.text.toString()
-        if (name.isEmpty() || url.isEmpty()) {
+        val url = try {
+            FeedUrlPolicy.normalize(urlEdit.text.toString())
+        } catch (error: FeedFetchException) {
+            if (showValidationError) urlEdit.error = error.message
+            return null
+        }
+        urlEdit.error = null
+        if (name.isBlank()) {
             if (showValidationError) {
                 Toast.makeText(requireContext(), "Please fill all fields", Toast.LENGTH_SHORT).show()
             }
@@ -194,7 +203,13 @@ class AddFeedDialog : DialogFragment() {
         val application = requireActivity().application as NewsReaderApplication
         lifecycleScope.launchWhenStarted {
             try {
-                RssSyncWorker.enqueueNewFeed(application, feed, workId).await()
+                application.repository.getFeedByAddRequestId(workId.toString())?.let {
+                    completeSave(workId, it.id)
+                    return@launchWhenStarted
+                }
+                val normalized = application.repository.validateFeedUrl(feed.url)
+                if (pendingWorkId != workId) return@launchWhenStarted
+                RssSyncWorker.enqueueNewFeed(application, feed.copy(url = normalized), workId).await()
                 if (pendingWorkId != workId) return@launchWhenStarted
                 enqueueCompleted = true
                 enqueuingWorkId = null
@@ -203,7 +218,18 @@ class AddFeedDialog : DialogFragment() {
                 throw cancelled
             } catch (error: Exception) {
                 enqueuingWorkId = null
-                showSaveError(workId, "Unable to enqueue feed save: ${error.message}")
+                if (error is DuplicateFeedUrlException) {
+                    application.repository.getFeedByAddRequestId(workId.toString())?.let {
+                        completeSave(workId, it.id)
+                        return@launchWhenStarted
+                    }
+                }
+                val message = if (error is DuplicateFeedUrlException || error is FeedFetchException) {
+                    error.message ?: "Feed was not saved"
+                } else {
+                    "Unable to enqueue feed save: ${error.message}"
+                }
+                showSaveError(workId, message)
             }
         }
     }
@@ -233,7 +259,8 @@ class AddFeedDialog : DialogFragment() {
             workInfo.state == WorkInfo.State.CANCELLED ||
             workInfo.state == WorkInfo.State.SUCCEEDED
         ) {
-            showSaveError(workId, "Feed was not saved")
+            showSaveError(workId, workInfo.outputData.getString(RssSyncWorker.EXTRA_ERROR_MESSAGE)
+                ?: "Feed was not saved")
         }
     }
 
@@ -304,7 +331,12 @@ class AddFeedDialog : DialogFragment() {
         observedWorkId = null
         recoveringWorkId = null
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
-        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+        if (message == DuplicateFeedUrlException.MESSAGE ||
+            message == FeedFetchException(FeedFetchException.Reason.INVALID_URL).message) {
+            urlEdit.error = message
+        } else {
+            Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun canConsumeResult(workId: UUID): Boolean =

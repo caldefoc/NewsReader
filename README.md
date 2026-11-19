@@ -41,7 +41,7 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 
 - Android 5.0 (API 21) or higher
 - Internet connection for fetching feeds
-- Storage permission for OPML export
+- No storage permission needed: OPML import/export goes through the system file picker (Storage Access Framework)
 
 ## Installation
 
@@ -86,6 +86,16 @@ app/
 - RSS Parser
 - Glide (image loading)
 - WorkManager (feed operations)
+
+## Privacy notes
+
+- OPML exports contain your feed subscriptions only, never article history. Feed URLs can embed
+  credentials or query tokens, and those appear verbatim in exported OPML files.
+- Android cloud backup and device transfer include the app database (`newsreader_database`, article
+  history included) and the settings files `com.newsreader_preferences.xml`, `sync_notifications.xml`,
+  and the legacy `settings.xml`. Anything in those files, including credential-bearing feed URLs,
+  travels with the backup.
+- Backups are handled by Android's backup transport; the app does not add its own encryption.
 
 ## License
 

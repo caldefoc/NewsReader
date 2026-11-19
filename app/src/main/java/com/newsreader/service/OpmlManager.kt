@@ -2,21 +2,19 @@ package com.newsreader.service
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import com.newsreader.data.remote.FeedFetchException
+import com.newsreader.data.remote.FeedUrlPolicy
 import com.newsreader.data.repository.NewsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import org.xmlpull.v1.XmlSerializer
-import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,7 +97,13 @@ object OpmlManager {
     private suspend fun applyImport(parsed: OpmlImport, repository: NewsRepository): OpmlImportResult {
         val categoryIdsByName = mutableMapOf<String, Long>()
         repository.getAllCategoriesSync().forEach { category -> categoryIdsByName[category.name] = category.id }
-        val knownUrls = repository.getAllFeedsSync().mapTo(mutableSetOf()) { normalizeUrl(it.url) }
+        val knownUrls = repository.getAllFeedsSync().mapNotNull { stored ->
+            try {
+                FeedUrlPolicy.deduplicationKey(stored.url)
+            } catch (_: FeedFetchException) {
+                null // Malformed legacy rows must not prevent importing valid feeds.
+            }
+        }.toMutableSet()
 
         // A category outline with no feeds is still part of the document, so the categories it declares
         // are created here, before the feeds run. Doing it first lets the feed branch reuse them by name,
@@ -132,10 +136,14 @@ object OpmlManager {
 
         parsed.feeds.forEachIndexed { index, entry ->
             val label = entry.name.ifBlank { entry.title.orEmpty() }.ifBlank { "entry ${index + 1}" }
-            val url = validatedFeedUrl(entry.url)
+            val url = try {
+                FeedUrlPolicy.normalize(entry.url)
+            } catch (_: FeedFetchException) {
+                null
+            }
             when {
-                url == null -> failures.add("Invalid feed url for '$label': ${entry.url}")
-                !knownUrls.add(normalizeUrl(url)) -> skipped++
+                url == null -> failures.add("Invalid feed url for '$label': enter a valid HTTP or HTTPS URL")
+                !knownUrls.add(FeedUrlPolicy.deduplicationKey(url)) -> skipped++
                 else -> {
                     // The schema keeps one flat category level, so the innermost outline name is the
                     // category a nested feed belongs to; parseOpml still reports the whole path.
@@ -316,75 +324,18 @@ object OpmlManager {
     }
 
     /**
-     * Public export writes to the shared Downloads directory and returns the path, or null on failure.
-     * A write that breaks half way leaves a document the user could pick as an import source, so the
-     * file this call created is removed before null is reported.
+     * Writes the export into the document the user picked in the system picker. The resolver stream
+     * is the only destination: nothing here chooses a path, creates a directory, or deletes a
+     * document, and an open/write/close failure is thrown so the caller cannot report success for a
+     * failed export.
      */
-    suspend fun exportOpml(feeds: List<Feed>, categories: List<Category>): String? =
+    suspend fun exportOpml(context: Context, uri: Uri, feeds: List<Feed>, categories: List<Category>) {
         withContext(Dispatchers.IO) {
-            // Recorded as soon as the file has been opened, so a failure can only delete a document this
-            // call created; anything else in Downloads is left alone.
-            var created: File? = null
-            try {
-                val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(
-                    android.os.Environment.DIRECTORY_DOWNLOADS
-                )
-                if (!downloadsDir.exists()) {
-                    downloadsDir.mkdirs()
-                }
-
-                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                val file = File(downloadsDir, "newsreader_export_$stamp.opml")
-
-                val outputStream = FileOutputStream(file)
-                created = file
-                outputStream.use { writeOpml(it, feeds, categories) }
-
-                Log.d("OpmlManager", "OPML exported to: ${file.absolutePath}")
-                file.absolutePath
-            } catch (e: Exception) {
-                Log.e("OpmlManager", "Error exporting OPML", e)
-                created?.let { file -> runCatching { file.delete() } }
-                null
-            }
+            val outputStream = context.contentResolver.openOutputStream(uri, "wt")
+                ?: throw IOException("Unable to open the selected export document")
+            outputStream.use { writeOpml(it, feeds, categories) }
         }
-
-    /**
-     * Only absolute http(s) urls may become feeds: `ftp:`, `file:`, `javascript:` and relatives are
-     * rejected before any write happens.
-     */
-    // TODO(Task 5.1): replace this local check with the shared data/remote/FeedUrlPolicy that Task 5.1
-    //  extracts, so fetching and importing apply exactly the same rules.
-    private fun validatedFeedUrl(rawUrl: String): String? {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isEmpty()) return null
-        val scheme = runCatching { URI(trimmed).scheme?.lowercase(Locale.US) }.getOrNull() ?: return null
-        return if (scheme == "http" || scheme == "https") trimmed else null
     }
-
-    /**
-     * Canonical form used for duplicate checks only: scheme and host lower-cased, default port and one
-     * trailing slash dropped, userinfo kept because `alice@host` and `bob@host` are different feeds.
-     * Stored urls keep the spelling the document used.
-     */
-    private fun normalizeUrl(rawUrl: String): String = runCatching {
-        val trimmed = rawUrl.trim()
-        val uri = URI(trimmed)
-        val scheme = uri.scheme?.lowercase(Locale.US) ?: return trimmed
-        val host = uri.host?.lowercase(Locale.US) ?: return trimmed
-        val port = uri.port
-        val keepsPort = port != -1 && !(scheme == "http" && port == 80) && !(scheme == "https" && port == 443)
-        val rawPath = uri.rawPath.orEmpty()
-        val path = when {
-            rawPath.length > 1 && rawPath.endsWith("/") -> rawPath.substring(0, rawPath.length - 1)
-            rawPath == "/" -> ""
-            else -> rawPath
-        }
-        val query = uri.rawQuery?.let { "?$it" }.orEmpty()
-        val fragment = uri.rawFragment?.let { "#$it" }.orEmpty()
-        val userInfo = uri.rawUserInfo?.let { "$it@" }.orEmpty()
-        "$scheme://$userInfo$host${if (keepsPort) ":$port" else ""}$path$query$fragment"
-    }.getOrElse { rawUrl.trim() }
 
     /** One open `<outline>`: its name and whether it groups feeds rather than being one. */
     private class OutlineLevel(val name: String, val isCategory: Boolean)

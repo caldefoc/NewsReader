@@ -176,6 +176,35 @@ class ArticleListViewModelTest {
         )
     }
 
+    @Test
+    fun restoredMultiFeedSourceFiltersSavedIdsAndLiveUpdates() = runTest(dispatcher) {
+        val a = article(1, feedId = 7, title = "A")
+        val b = article(2, feedId = 9, title = "B")
+        val unrelated = article(3, feedId = 11, title = "Other")
+        val flow = MutableStateFlow(listOf(a, b, unrelated))
+        val repository = mockk<NewsRepository>()
+        every { repository.getAllArticles() } returns flow
+        every { repository.getArticlesByFeed(7L) } returns flowOf(listOf(a))
+        val handle = SavedStateHandle(mapOf("source_type" to "FEEDS", "source_ids" to longArrayOf(7, 9)))
+        val viewModel = ArticleListViewModel(repository, handle)
+        val states = collectStates(viewModel)
+        runCurrent()
+        assertEquals(ArticleListUiState.Content(listOf(b, a)), states.last())
+        val next = article(4, feedId = 9, title = "New")
+        flow.value += next
+        runCurrent()
+        assertEquals(ArticleListUiState.Content(listOf(next, b, a)), states.last())
+        viewModel.setNewestFirst(false)
+        org.junit.Assert.assertArrayEquals(longArrayOf(7, 9), handle.get<LongArray>("source_ids"))
+        assertEquals("FEEDS", handle.get<String>("source_type"))
+        val restored = ArticleListViewModel(repository, handle)
+        val restoredStates = collectStates(restored)
+        runCurrent()
+        assertEquals(ArticleListUiState.Content(listOf(a, b, next)), restoredStates.last())
+        viewModel.setSource(ArticleQuery.Source.Feed(7))
+        org.junit.Assert.assertNull(handle.get<LongArray>("source_ids"))
+    }
+
     private fun TestScope.collectStates(
         viewModel: ArticleListViewModel
     ): MutableList<ArticleListUiState> {
