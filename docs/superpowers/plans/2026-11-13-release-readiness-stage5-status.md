@@ -1,7 +1,8 @@
 # Release Readiness — Stage 5 Status
 
 **Updated:** 19 November 2026 (local)
-**Branch:** `release-readiness` (worktree `.worktrees/release-readiness`); nothing committed for Stage 5 yet.
+**Branch:** `release-readiness` (worktree `.worktrees/release-readiness`); Stage 5 committed as
+`d0af606` and pushed to `origin/release-readiness`. Stage 6 not started (not authorized).
 **Plan:** [`2026-11-13-release-readiness.md`](./2026-11-13-release-readiness.md), Stage 5 (lines 419–452).
 
 ## 1. Implementation state: complete
@@ -102,8 +103,9 @@ API 29 SAF 3/3, API 29 boot delivery PASS (all evidence in section 2).
 Blocked (recorded, not hidden): API 36 SAF and reader runs — emulators banned after the
 19 Nov host lockup; no other API 36 device is available. See section 3.
 
-1. Final review, exact staging (no `build/`, `local.properties`, `.idea`, keystores), one Stage 5
-   commit, ordinary push of `release-readiness`. Stop before Stage 6.
+1. ~~Final review, exact staging, one Stage 5 commit, ordinary push of `release-readiness`.~~
+   Done 19 Nov: review READY TO COMMIT; 43 files staged exactly (no `build/`,
+   `local.properties`, `.idea`, keystores); commit `d0af606` pushed. Stopped before Stage 6.
 
 ## 5. Final review outcome (19 Nov)
 
