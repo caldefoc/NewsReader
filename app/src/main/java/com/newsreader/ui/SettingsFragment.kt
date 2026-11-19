@@ -24,8 +24,12 @@ import com.newsreader.work.CleanupWorker
 import com.newsreader.work.SyncScheduler
 import com.newsreader.service.NotificationService
 import com.newsreader.service.OpmlManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class SettingsFragment : PreferenceFragmentCompat(), 
     SharedPreferences.OnSharedPreferenceChangeListener {
@@ -33,6 +37,14 @@ class SettingsFragment : PreferenceFragmentCompat(),
     private lateinit var repository: com.newsreader.data.repository.NewsRepository
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         setNotificationsEnabled(granted)
+    }
+    // Registered unconditionally and in a fixed order so a picker result still reaches its callback
+    // after the activity is recreated while the picker is open.
+    private val exportOpmlPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { uri ->
+        if (uri != null) exportOpmlTo(uri)
+    }
+    private val importOpmlPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importOpmlFrom(uri)
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -215,28 +227,48 @@ class SettingsFragment : PreferenceFragmentCompat(),
     }
 
     private fun importOpml() {
-        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-        }
-        startActivityForResult(Intent.createChooser(intent, "Select OPML file"), 100)
+        // Providers disagree on the MIME type they report for .opml, so accept anything and let the
+        // parser decide whether the picked document is really OPML.
+        importOpmlPicker.launch(arrayOf("*/*"))
     }
 
     private fun exportOpml() {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        exportOpmlPicker.launch("newsreader_export_$stamp.opml")
+    }
+
+    private fun exportOpmlTo(uri: Uri) {
         val ctx = requireContext()
         lifecycleScope.launch {
             try {
                 val feeds = repository.getAllFeedsSync()
                 val categories = repository.getAllCategoriesSync()
-                val filePath = OpmlManager.exportOpml(feeds, categories)
-                if (filePath != null) {
-                    Toast.makeText(ctx, "OPML exported to Downloads folder\n$filePath", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(ctx, "Failed to export OPML", Toast.LENGTH_SHORT).show()
-                }
+                OpmlManager.exportOpml(ctx, uri, feeds, categories)
+                Toast.makeText(ctx, "OPML exported", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("SettingsFragment", "Error exporting OPML", e)
-                Toast.makeText(ctx, "Failed to export OPML: ${e.message}", Toast.LENGTH_SHORT).show()
+                android.util.Log.e("SettingsFragment", "OPML export failed", e)
+                Toast.makeText(ctx, "Failed to export OPML", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun importOpmlFrom(uri: Uri) {
+        val ctx = requireContext()
+        lifecycleScope.launch {
+            try {
+                val result = OpmlManager.importOpml(ctx, uri, repository)
+                Toast.makeText(
+                    ctx,
+                    OpmlManager.formatImportSummary(result),
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsFragment", "OPML import failed", e)
+                Toast.makeText(ctx, "Failed to import OPML", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -258,31 +290,6 @@ class SettingsFragment : PreferenceFragmentCompat(),
             } catch (e: Exception) {
                 android.util.Log.e("SettingsFragment", "Error cleaning cache", e)
                 Toast.makeText(ctx, "Error cleaning cache: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 100 && data != null) {
-            val ctx = requireContext()
-            val uri = data.data
-            if (uri == null) {
-                Toast.makeText(ctx, "No OPML file selected", Toast.LENGTH_SHORT).show()
-                return
-            }
-            lifecycleScope.launch {
-                try {
-                    val result = OpmlManager.importOpml(ctx, uri, repository)
-                    Toast.makeText(
-                        ctx,
-                        OpmlManager.formatImportSummary(result),
-                        Toast.LENGTH_LONG
-                    ).show()
-                } catch (e: Exception) {
-                    android.util.Log.e("SettingsFragment", "Error importing OPML", e)
-                    Toast.makeText(ctx, "Failed to import OPML: ${e.message}", Toast.LENGTH_LONG).show()
-                }
             }
         }
     }

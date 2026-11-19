@@ -212,7 +212,7 @@ class RssSyncServiceStatePreservationTest {
         val failure = (outcome as FeedSyncOutcome.Failed).failure
         assertEquals(FeedSyncFailure.Kind.TRANSIENT, failure.kind)
         assertEquals(feed.id, failure.feedId)
-        assertEquals("timeout", failure.message)
+        assertEquals("Could not reach the feed", failure.message)
     }
 
     @Test

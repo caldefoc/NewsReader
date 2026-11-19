@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Test-only documents provider so device tests can exercise real ContentResolver
+             open/write/read semantics without touching shared storage or the original app. -->
+        <provider
+            android:name="com.newsreader.service.SafDeviceTestProvider"
+            android:authorities="com.newsreader.safdevicetest"
+            android:exported="true"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

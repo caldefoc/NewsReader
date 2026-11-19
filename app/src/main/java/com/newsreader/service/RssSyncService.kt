@@ -7,6 +7,8 @@ import android.util.Log
 import com.newsreader.data.model.Feed
 import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.data.repository.NewsRepository
+import com.newsreader.data.remote.FeedFetchException
+import com.newsreader.data.remote.FeedUrlPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -116,25 +118,20 @@ object RssSyncService {
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (error: FeedFetchException) {
+            Log.e("RssSyncService", "Transport error at ${FeedUrlPolicy.safeHost(feed.url)}: ${error.reason}")
+            failed(feed, error.message ?: "Could not read the feed",
+                if (error.retryable) FeedSyncFailure.Kind.TRANSIENT else FeedSyncFailure.Kind.PERMANENT)
         } catch (error: MalformedURLException) {
-            // A saved URL that cannot be parsed will fail identically on every retry, so it must not
-            // consume the exponential backoff a genuinely unreachable server would need.
-            Log.e("RssSyncService", "Invalid URL for feed: ${feed.name}", error)
+            // Retain compatibility with callers that supply a legacy parser.
+            Log.e("RssSyncService", "Invalid feed address at ${FeedUrlPolicy.safeHost(feed.url)}")
             failed(feed, "That address is not a valid URL", FeedSyncFailure.Kind.PERMANENT)
         } catch (error: IOException) {
-            Log.e("RssSyncService", "Network error syncing feed: ${feed.name}", error)
-            failed(
-                feed,
-                error.message?.takeIf { it.isNotBlank() } ?: "Could not reach the feed",
-                FeedSyncFailure.Kind.TRANSIENT
-            )
+            Log.e("RssSyncService", "Network error syncing feed at ${FeedUrlPolicy.safeHost(feed.url)}")
+            failed(feed, "Could not reach the feed", FeedSyncFailure.Kind.TRANSIENT)
         } catch (error: Exception) {
-            Log.e("RssSyncService", "Error syncing feed: ${feed.name}", error)
-            failed(
-                feed,
-                error.message?.takeIf { it.isNotBlank() } ?: "Could not read the feed",
-                FeedSyncFailure.Kind.PERMANENT
-            )
+            Log.e("RssSyncService", "Error syncing feed at ${FeedUrlPolicy.safeHost(feed.url)}")
+            failed(feed, "Could not read the feed", FeedSyncFailure.Kind.PERMANENT)
         }
     }
 

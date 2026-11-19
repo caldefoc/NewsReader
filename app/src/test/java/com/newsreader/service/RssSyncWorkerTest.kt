@@ -218,8 +218,8 @@ class RssSyncWorkerTest {
     }
 
     @Test
-    fun everyAddActionGetsUniqueRequestEvenForDuplicateUrl() {
-        val feed = Feed(name = "Duplicate URL", url = "https://example.com/shared.xml")
+    fun everyAddActionGetsUniqueRequestEvenForDuplicateUrl() = runBlocking {
+        val feed = Feed(name = "Duplicate URL", url = "https://example.com/duplicate-request.xml")
 
         val first = RssSyncWorker.createAddFeedRequest(feed)
         val second = RssSyncWorker.createAddFeedRequest(feed)
@@ -229,6 +229,19 @@ class RssSyncWorkerTest {
             first.workSpec.input.getString(RssSyncWorker.EXTRA_OPERATION_ID),
             second.workSpec.input.getString(RssSyncWorker.EXTRA_OPERATION_ID)
         )
+        coEvery { parser.parseFeed(any(), any()) } returns Pair(feed, emptyList())
+        assertTrue(worker(first.workSpec.input, first.id.toString()).doWork() is ListenableWorker.Result.Success)
+        val saved = application.repository.getFeedByAddRequestId(first.id.toString())!!
+        val snapshot = application.repository.getAllFeedsSync()
+        val articleId = application.repository.insertArticle(Article(feedId = saved.id, title = "Keep", link = "", isRead = true, isFavorite = true))
+        val secondResult = worker(second.workSpec.input, second.id.toString()).doWork()
+        assertTrue(secondResult is ListenableWorker.Result.Failure)
+        assertEquals("A feed with this URL already exists", secondResult.outputData.getString(RssSyncWorker.EXTRA_ERROR_MESSAGE))
+        assertEquals(-1L, secondResult.outputData.getLong(RssSyncWorker.EXTRA_FEED_ID, -1L))
+        assertEquals(snapshot, application.repository.getAllFeedsSync())
+        assertTrue(application.repository.getArticleById(articleId)!!.isRead)
+        assertTrue(application.repository.getArticleById(articleId)!!.isFavorite)
+        io.mockk.coVerify(exactly = 1) { parser.parseFeed(any(), any()) }
     }
 
     private fun worker(inputData: androidx.work.Data, operationId: String): RssSyncWorker =

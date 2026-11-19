@@ -9,7 +9,6 @@ import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.replaceText
-import androidx.test.espresso.action.ViewActions.typeText
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers
 import androidx.test.espresso.matcher.ViewMatchers.isChecked
@@ -18,14 +17,17 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withSpinnerText
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.room.Room
 import androidx.work.Configuration
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
+import com.newsreader.data.database.NewsReaderDatabase
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import com.newsreader.data.repository.NewsRepository
 import com.newsreader.service.RssSyncWorker
 import com.newsreader.ui.dialog.AddCategoryDialog
 import com.newsreader.ui.dialog.AddFeedDialog
@@ -47,20 +49,38 @@ import org.junit.runner.RunWith
 class DialogRecreationTest {
 
     private lateinit var application: NewsReaderApplication
+    private lateinit var database: NewsReaderDatabase
+    private lateinit var repository: NewsRepository
+    private val repositoryField = NewsReaderApplication::class.java.getDeclaredField("repository\$delegate")
+        .apply { isAccessible = true }
+    private var originalRepository: Any? = null
+    private var installed = false
 
     @Before
     fun setUp() {
         application = ApplicationProvider.getApplicationContext()
+        // Swap in a fresh in-memory repository so no test ever reads or clears real user data,
+        // regardless of which applicationId the instrumentation targets.
+        database = Room.inMemoryDatabaseBuilder(application, NewsReaderDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = NewsRepository(database.categoryDao(), database.feedDao(), database.articleDao(), database)
+        originalRepository = repositoryField.get(application)
+        repositoryField.set(application, lazyOf(repository))
+        installed = true
         WorkManagerTestInitHelper.initializeTestWorkManager(
             application,
             Configuration.Builder().setMinimumLoggingLevel(Log.DEBUG).build()
         )
-        runBlocking { application.database.clearAllTables() }
     }
 
     @After
     fun tearDown() {
-        runBlocking { application.database.clearAllTables() }
+        if (installed) {
+            repositoryField.set(application, originalRepository)
+            installed = false
+        }
+        if (::database.isInitialized) database.close()
     }
 
     @Test
@@ -128,13 +148,15 @@ class DialogRecreationTest {
                 activity.supportFragmentManager.executePendingTransactions()
             }
             onView(withId(R.id.categoryName)).inRoot(RootMatchers.isDialog())
-                .perform(typeText("Before recreation"))
+                .perform(replaceText("Before recreation"))
 
             scenario.recreate()
 
             onView(withId(R.id.categoryName)).check(matches(withText("Before recreation")))
+            // replaceText, not typeText: the phone IME dropped the leading space of " after"
+            // when typed into the restored field, saving "Before recreationafter".
             onView(withId(R.id.categoryName)).perform(
-                typeText(" after"),
+                replaceText("Before recreation after"),
                 closeSoftKeyboard()
             )
             onView(withText("Add")).perform(click())
@@ -162,27 +184,33 @@ class DialogRecreationTest {
 
             scenario.recreate()
 
-            onView(withId(R.id.categoryName)).check(matches(withText("Unsaved category")))
+            // Name the dialog root: after recreate the default root picker can settle on the
+            // unfocused activity window and time out (RootViewWithoutFocusException).
+            onView(withId(R.id.categoryName)).inRoot(RootMatchers.isDialog())
+                .check(matches(withText("Unsaved category")))
         }
     }
 
     @Test
     fun addFeedConfirmation_restoresByRequestIdAndUsesDeterministicWorker() {
-        val malformedUrl = "://invalid"
+        val cleartextUrl = "http://example.com/restored-feed"
 
         ActivityScenario.launch(ManageFeedsActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 AddFeedDialog().show(activity.supportFragmentManager, "add_feed")
                 activity.supportFragmentManager.executePendingTransactions()
             }
-            onView(withId(R.id.feedName)).perform(typeText("Restored feed"), closeSoftKeyboard())
-            onView(withId(R.id.feedUrl)).perform(typeText(malformedUrl), closeSoftKeyboard())
+            // These are restoration/worker tests, not IME tests; replaceText avoids IME flakiness.
+            onView(withId(R.id.feedName)).perform(replaceText("Restored feed"), closeSoftKeyboard())
+            onView(withId(R.id.feedUrl)).perform(replaceText(cleartextUrl), closeSoftKeyboard())
+            onView(withId(R.id.feedName)).check(matches(withText("Restored feed")))
+            onView(withId(R.id.feedUrl)).check(matches(withText(cleartextUrl)))
 
             onView(withText("Add")).perform(click())
             scenario.recreate()
 
             val workInfo = runBlocking {
-                withTimeout(5_000) {
+                awaitCheckpoint("find-enqueued-work") {
                     var workInfo: WorkInfo?
                     do {
                         workInfo = WorkManager.getInstance(application)
@@ -198,7 +226,7 @@ class DialogRecreationTest {
                 .setAllConstraintsMet(workInfo.id)
 
             val savedFeed = runBlocking {
-                withTimeout(5_000) {
+                awaitCheckpoint("find-saved-feed") {
                     var feed: Feed?
                     do {
                         feed = application.repository.getFeedByAddRequestId(workInfo.id.toString())
@@ -211,7 +239,7 @@ class DialogRecreationTest {
             assertEquals(workInfo.id.toString(), savedFeed.addRequestId)
 
             val fetchState = runBlocking {
-                withTimeout(5_000) {
+                awaitCheckpoint("fetch-finished") {
                     var currentInfo: WorkInfo?
                     do {
                         currentInfo = WorkManager.getInstance(application)
@@ -227,6 +255,13 @@ class DialogRecreationTest {
         }
     }
 
+    private suspend fun <T> awaitCheckpoint(checkpoint: String, block: suspend () -> T): T = try {
+        withTimeout(5_000) { block() }
+    } catch (failure: kotlinx.coroutines.TimeoutCancellationException) {
+        val work = WorkManager.getInstance(application).getWorkInfosByTag(RssSyncWorker.ADD_FEED_WORK_TAG).get()
+        throw AssertionError("$checkpoint timed out; work=$work", failure)
+    }
+
     @Test
     fun addFeedDialog_recreatesWithoutOverwritingUnsavedCategory() {
         runBlocking {
@@ -238,8 +273,8 @@ class DialogRecreationTest {
                 AddFeedDialog().show(activity.supportFragmentManager, "add_feed")
                 activity.supportFragmentManager.executePendingTransactions()
             }
-            onView(withId(R.id.feedName)).perform(typeText("Unsaved feed"), closeSoftKeyboard())
-            onView(withId(R.id.feedUrl)).perform(typeText("https://example.com/unsaved.xml"), closeSoftKeyboard())
+            onView(withId(R.id.feedName)).perform(replaceText("Unsaved feed"), closeSoftKeyboard())
+            onView(withId(R.id.feedUrl)).perform(replaceText("https://example.com/unsaved.xml"), closeSoftKeyboard())
             // AddFeedDialog fills the spinner from a suspend Room query, and the popup window is
             // not reachable as an Activity view, so no Espresso idling hook can observe it. Without
             // this bounded wait the adapter can still be empty when the popup opens and onData
@@ -251,6 +286,8 @@ class DialogRecreationTest {
             // if the selection never took, and could not distinguish that from a lost restore.
             onView(withId(R.id.categorySpinner))
                 .check(matches(withSpinnerText(containsString("First category"))))
+            onView(withId(R.id.feedName)).check(matches(withText("Unsaved feed")))
+            onView(withId(R.id.feedUrl)).check(matches(withText("https://example.com/unsaved.xml")))
 
             scenario.recreate()
 

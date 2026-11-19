@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Room runs in WAL mode, so the uncheckpointed -wal/-journal sidecars must travel with the
+         database or a restore can lose the most recent writes. -->
+    <include domain="database" path="newsreader_database" />
+    <include domain="database" path="newsreader_database-wal" />
+    <include domain="database" path="newsreader_database-journal" />
+    <include domain="sharedpref" path="com.newsreader_preferences.xml" />
+    <include domain="sharedpref" path="sync_notifications.xml" />
+    <include domain="sharedpref" path="settings.xml" />
+</full-backup-content>

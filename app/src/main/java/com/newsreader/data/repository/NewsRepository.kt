@@ -8,6 +8,8 @@ import com.newsreader.data.dao.FeedDao
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import com.newsreader.data.remote.FeedFetchException
+import com.newsreader.data.remote.FeedUrlPolicy
 import kotlinx.coroutines.flow.Flow
 
 class NewsRepository(
@@ -44,9 +46,38 @@ class NewsRepository(
     suspend fun getFeedByUrl(url: String): Feed? = feedDao.getFeedByUrl(url)
     suspend fun getFeedByAddRequestId(addRequestId: String): Feed? =
         feedDao.getFeedByAddRequestId(addRequestId)
-    suspend fun insertFeed(feed: Feed): Long = feedDao.insertFeed(feed)
-    suspend fun insertFeedForAddRequest(feed: Feed): Long = feedDao.insertFeedForAddRequest(feed)
-    suspend fun updateFeed(feed: Feed) = feedDao.updateFeed(feed)
+    suspend fun insertFeed(feed: Feed): Long = withTransaction {
+        feedDao.insertFeed(feed.copy(url = validateFeedUrl(feed.url)))
+    }
+
+    suspend fun insertFeedForAddRequest(feed: Feed): Long = withTransaction {
+        // Request identity precedes URL validation: a retry must find its original row even after
+        // the user edits that row's URL and another feed takes over the old address.
+        val requestId = requireNotNull(feed.addRequestId)
+        feedDao.getFeedByAddRequestId(requestId)?.let { return@withTransaction it.id }
+        feedDao.insertFeedForAddRequest(feed.copy(url = validateFeedUrl(feed.url)))
+    }
+
+    suspend fun updateFeed(feed: Feed) = withTransaction {
+        feedDao.updateFeed(feed.copy(url = validateFeedUrl(feed.url, excludingFeedId = feed.id)))
+    }
+
+    /** Early dialog feedback; writes repeat this check inside the same Room transaction as the write. */
+    suspend fun validateFeedUrl(url: String, excludingFeedId: Long? = null): String {
+        val normalized = FeedUrlPolicy.normalize(url)
+        val key = FeedUrlPolicy.deduplicationKey(normalized)
+        val duplicate = feedDao.getAllFeedsSync().any { stored ->
+            stored.id != excludingFeedId && try {
+                FeedUrlPolicy.deduplicationKey(stored.url) == key
+            } catch (_: FeedFetchException) {
+                // Malformed legacy rows must neither block unrelated saves nor prevent their repair.
+                false
+            }
+        }
+        if (duplicate) throw DuplicateFeedUrlException()
+        return normalized
+    }
+
     suspend fun updateFeedSyncMetadata(
         feedId: Long,
         description: String,
@@ -78,4 +109,11 @@ class NewsRepository(
     suspend fun deleteOldReadArticles(cutoffTime: Long, keepFavorites: Boolean) =
         articleDao.deleteOldReadArticles(cutoffTime, keepFavorites)
     suspend fun getUnreadCount(): Int = articleDao.getUnreadCount()
+}
+
+/** Safe across worker output and retained dialog mutations; never includes the credentialed URL. */
+class DuplicateFeedUrlException : IllegalArgumentException(MESSAGE) {
+    companion object {
+        const val MESSAGE = "A feed with this URL already exists"
+    }
 }

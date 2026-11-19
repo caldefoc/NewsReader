@@ -3,6 +3,8 @@ package com.newsreader.service
 import android.util.Log
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Feed
+import com.newsreader.data.remote.FeedFetcher
+import com.newsreader.data.remote.FeedUrlPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,24 +12,20 @@ import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.IOException
 import java.io.InputStream
-import java.net.URL
 
-class RssParser {
+class RssParser(private val fetcher: FeedFetcher = FeedFetcher()) {
     suspend fun parseFeed(url: String, feedId: Long = 0): Pair<Feed?, List<Article>> = withContext(Dispatchers.IO) {
         try {
-            val connection = URL(url).openConnection()
-            connection.connectTimeout = 10000
-            connection.readTimeout = 10000
-            connection.getInputStream().use { inputStream ->
+            fetcher.fetchFeed(url).bytes.inputStream().use { inputStream ->
                 parseRssFeed(inputStream, url, feedId)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: IOException) {
-            Log.e("RssParser", "Network error parsing feed: $url", error)
+            Log.e("RssParser", "Network error parsing feed at ${FeedUrlPolicy.safeHost(url)}")
             throw error
         } catch (error: Exception) {
-            Log.e("RssParser", "Error parsing feed: $url", error)
+            Log.e("RssParser", "Error parsing feed at ${FeedUrlPolicy.safeHost(url)}")
             Pair(null, emptyList())
         }
     }
@@ -134,14 +132,11 @@ class RssParser {
     
     suspend fun fetchFullContent(url: String): String = withContext(Dispatchers.IO) {
         try {
-            val connection = URL(url).openConnection()
-            connection.connectTimeout = 10000
-            connection.readTimeout = 10000
-            connection.getInputStream().bufferedReader().use { it.readText() }
+            fetcher.fetchArticle(url).text()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Log.e("RssParser", "Error fetching full content: $url", error)
+            Log.e("RssParser", "Error fetching full content at ${FeedUrlPolicy.safeHost(url)}")
             ""
         }
     }

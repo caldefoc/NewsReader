@@ -20,6 +20,9 @@ import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import com.newsreader.data.remote.FeedFetchException
+import com.newsreader.data.remote.FeedUrlPolicy
+import com.newsreader.data.repository.DuplicateFeedUrlException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
@@ -181,8 +184,14 @@ class EditFeedDialog : DialogFragment() {
     private fun saveFeed() {
         val currentFeed = feed ?: return
         val name = nameEdit.text.toString()
-        val url = urlEdit.text.toString()
-        if (name.isEmpty() || url.isEmpty()) {
+        val url = try {
+            FeedUrlPolicy.normalize(urlEdit.text.toString())
+        } catch (error: FeedFetchException) {
+            urlEdit.error = error.message
+            return
+        }
+        urlEdit.error = null
+        if (name.isBlank()) {
             Toast.makeText(requireContext(), "Please fill all fields", Toast.LENGTH_SHORT).show()
             return
         }
@@ -281,7 +290,11 @@ class EditFeedDialog : DialogFragment() {
         consumingOperationId = null
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_NEUTRAL)?.isEnabled = true
-        Toast.makeText(requireContext(), "Unable to save feed: ${error.message}", Toast.LENGTH_LONG).show()
+        if (error is DuplicateFeedUrlException || error is FeedFetchException) {
+            urlEdit.error = error.message
+        } else {
+            Toast.makeText(requireContext(), "Unable to save feed: ${error.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun dismissMissingEntity() {

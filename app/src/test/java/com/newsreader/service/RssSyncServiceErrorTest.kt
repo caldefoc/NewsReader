@@ -33,7 +33,36 @@ class RssSyncServiceErrorTest {
         // could plausibly help.
         val failure = outcome as FeedSyncOutcome.Failed
         assertEquals(FeedSyncFailure.Kind.TRANSIENT, failure.failure.kind)
-        assertEquals("timeout", failure.failure.message)
+        assertEquals("Could not reach the feed", failure.failure.message)
+    }
+
+    @Test
+    fun typedTransportFailuresPreserveRetryClassificationAndSafeMessage() {
+        val errors = com.newsreader.data.remote.FeedFetchException.Reason.values().filter {
+            it != com.newsreader.data.remote.FeedFetchException.Reason.HTTP_STATUS
+        }.map { com.newsreader.data.remote.FeedFetchException(it) } +
+            listOf(404, 429, 503).map { com.newsreader.data.remote.FeedFetchException(
+                com.newsreader.data.remote.FeedFetchException.Reason.HTTP_STATUS, it) }
+        errors.forEach { error ->
+            val parser = mockk<RssParser>().also { p -> coEvery { p.parseFeed(feed.url, feed.id) } throws error }
+            val outcome = withParser(parser) {
+                runBlocking { RssSyncService.syncFeed(feed, mockk(relaxed = true), mockk<Context>()) }
+            } as FeedSyncOutcome.Failed
+            assertEquals(if (error.retryable) FeedSyncFailure.Kind.TRANSIENT else FeedSyncFailure.Kind.PERMANENT, outcome.failure.kind)
+            assertEquals(error.message, outcome.failure.message)
+        }
+    }
+
+    @Test
+    fun arbitraryExceptionMessagesNeverReachDisplayedErrors() {
+        listOf(IOException("https://user:secret@example.com/?token=secret"),
+            IllegalStateException("https://example.com/?token=secret")).forEach { error ->
+            val parser = mockk<RssParser>().also { p -> coEvery { p.parseFeed(feed.url, feed.id) } throws error }
+            val outcome = withParser(parser) {
+                runBlocking { RssSyncService.syncFeed(feed, mockk(relaxed = true), mockk<Context>()) }
+            } as FeedSyncOutcome.Failed
+            org.junit.Assert.assertFalse(outcome.failure.message.contains("secret"))
+        }
     }
 
     @Test
