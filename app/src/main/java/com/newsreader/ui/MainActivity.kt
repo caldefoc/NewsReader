@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
         
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        applyEdgeToEdge(R.id.root, R.id.appBarLayout)
         
         repository = (application as NewsReaderApplication).repository
 

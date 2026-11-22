@@ -10,6 +10,7 @@ class AboutActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_about)
+        applyEdgeToEdge(R.id.root, R.id.appBarLayout)
         
         setupToolbar()
         
