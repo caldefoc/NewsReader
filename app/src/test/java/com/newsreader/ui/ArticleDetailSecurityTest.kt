@@ -20,6 +20,8 @@ import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -51,7 +53,7 @@ class ArticleDetailSecurityTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         app = ApplicationProvider.getApplicationContext()
         repository = mockk()
-        coEvery { repository.getArticleById(12) } answers { article }
+        every { repository.observeArticleById(12) } answers { flowOf(article) }
         coEvery { repository.getFeedById(3) } returns Feed(id = 3, name = "Source", url = "https://example.org/rss", retrieveFullText = true)
         coEvery { repository.updateReadStatus(any(), any()) } just Runs
         coEvery { repository.updateContent(any(), any()) } just Runs
@@ -87,7 +89,7 @@ class ArticleDetailSecurityTest {
 
     @Test fun securitySettingsInstalledBeforeRepositoryReturns() {
         val gate = CompletableDeferred<Article?>()
-        coEvery { repository.getArticleById(12) } coAnswers { gate.await() }
+        every { repository.observeArticleById(12) } answers { flow { emit(gate.await()) } }
         val view = web(launch())
         assertNull(shadowOf(view).lastLoadDataWithBaseURL)
         assertFalse(view.settings.javaScriptEnabled)
@@ -294,7 +296,7 @@ class ArticleDetailSecurityTest {
 
     @Test fun lateRepositoryResultCannotLoadDestroyedWebView() {
         val gate = CompletableDeferred<Article?>()
-        coEvery { repository.getArticleById(12) } coAnswers { gate.await() }
+        every { repository.observeArticleById(12) } answers { flow { emit(gate.await()) } }
         val c = launch(); val view = web(c)
         c.pause().stop().destroy()
         gate.complete(article)

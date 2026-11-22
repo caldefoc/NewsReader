@@ -3,7 +3,6 @@ package com.newsreader.ui.main
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.newsreader.data.model.Article
 import com.newsreader.data.repository.NewsRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,36 +24,29 @@ class ArticleListViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<ArticleListUiState> = query
         .flatMapLatest { currentQuery ->
-            val articles = when (val source = currentQuery.source) {
-                ArticleQuery.Source.All -> repository.getAllArticles()
-                is ArticleQuery.Source.Feed -> repository.getArticlesByFeed(source.id)
-                is ArticleQuery.Source.Feeds -> repository.getAllArticles().map { articles ->
-                    articles.filter { it.feedId in source.ids }
-                }
-                is ArticleQuery.Source.Category -> repository.getArticlesByCategory(source.id)
-                ArticleQuery.Source.Uncategorized -> repository.getArticlesWithoutCategory()
-            }
-
-            articles.map { articleList ->
-                val filteredArticles = articleList.filter { article ->
-                    when (currentQuery.filter) {
-                        ArticleQuery.Filter.ALL -> true
-                        ArticleQuery.Filter.UNREAD -> !article.isRead
-                        ArticleQuery.Filter.FAVORITES -> article.isFavorite
-                    }
-                }
-                val sortedArticles = filteredArticles.sortedWith(
-                    if (currentQuery.newestFirst) {
-                        compareByDescending<Article> { it.pubDate }.thenByDescending { it.id }
-                    } else {
-                        compareBy<Article> { it.pubDate }.thenBy { it.id }
-                    }
-                )
-
-                if (sortedArticles.isEmpty()) {
+            val source = currentQuery.source
+            // Source selection, unread/favorite filtering, the text query and ordering all execute in
+            // ArticleDao.observeArticles; this class only maps the result to the loading/empty/content UI
+            // state, so there is no second in-memory filter to drift from what Room returns.
+            repository.observeArticles(
+                sourceType = source.key,
+                sourceId = when (source) {
+                    is ArticleQuery.Source.Feed -> source.id
+                    is ArticleQuery.Source.Category -> source.id
+                    else -> 0L
+                },
+                sourceIds = (source as? ArticleQuery.Source.Feeds)
+                    ?.ids
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf(NO_SUCH_FEED_ID),
+                filterType = currentQuery.filter.name,
+                search = currentQuery.search.trim().take(MAX_SEARCH_LENGTH),
+                newestFirst = currentQuery.newestFirst
+            ).map { articles ->
+                if (articles.isEmpty()) {
                     ArticleListUiState.Empty
                 } else {
-                    ArticleListUiState.Content(sortedArticles)
+                    ArticleListUiState.Content(articles)
                 }
             }
         }
@@ -72,43 +64,47 @@ class ArticleListViewModel(
         updateQuery(_query.value.copy(filter = filter))
     }
 
+    fun setSearch(search: String) {
+        updateQuery(_query.value.copy(search = search))
+    }
+
     fun setNewestFirst(newestFirst: Boolean) {
         updateQuery(_query.value.copy(newestFirst = newestFirst))
     }
 
     private fun updateQuery(newQuery: ArticleQuery) {
         _query.value = newQuery
-        savedStateHandle[SOURCE_TYPE] = when (newQuery.source) {
-            ArticleQuery.Source.All -> SOURCE_ALL
-            ArticleQuery.Source.Uncategorized -> SOURCE_UNCATEGORIZED
-            is ArticleQuery.Source.Feed -> SOURCE_FEED
-            is ArticleQuery.Source.Feeds -> SOURCE_FEEDS
-            is ArticleQuery.Source.Category -> SOURCE_CATEGORY
-        }
+        // The source's key is the same token the Room query matches, so restoration cannot invent a
+        // third representation of "where these articles come from".
+        savedStateHandle[SOURCE_TYPE] = newQuery.source.key
         when (val source = newQuery.source) {
             is ArticleQuery.Source.Feed -> savedStateHandle[SOURCE_ID] = source.id
             is ArticleQuery.Source.Category -> savedStateHandle[SOURCE_ID] = source.id
             else -> savedStateHandle.remove<Long>(SOURCE_ID)
         }
-        val source = newQuery.source
-        if (source is ArticleQuery.Source.Feeds) {
-            savedStateHandle[SOURCE_IDS] = source.ids.toLongArray()
+        if (newQuery.source is ArticleQuery.Source.Feeds) {
+            savedStateHandle[SOURCE_IDS] =
+                (newQuery.source as ArticleQuery.Source.Feeds).ids.toLongArray()
         } else {
             savedStateHandle.remove<LongArray>(SOURCE_IDS)
         }
         savedStateHandle[FILTER] = newQuery.filter.name
+        savedStateHandle[SEARCH] = newQuery.search
         savedStateHandle[NEWEST_FIRST] = newQuery.newestFirst
     }
 
     private fun restoreQuery(): ArticleQuery {
         val sourceId = savedStateHandle.get<Long>(SOURCE_ID)
         val source = when (savedStateHandle.get<String>(SOURCE_TYPE)) {
-            SOURCE_UNCATEGORIZED -> ArticleQuery.Source.Uncategorized
-            SOURCE_FEED -> sourceId?.let { ArticleQuery.Source.Feed(it) } ?: ArticleQuery.Source.All
-            SOURCE_FEEDS -> ArticleQuery.Source.Feeds(
+            ArticleQuery.Source.KEY_UNCATEGORIZED -> ArticleQuery.Source.Uncategorized
+            ArticleQuery.Source.KEY_FEED ->
+                sourceId?.let { ArticleQuery.Source.Feed(it) } ?: ArticleQuery.Source.All
+            ArticleQuery.Source.KEY_FEEDS -> ArticleQuery.Source.Feeds(
                 savedStateHandle.get<LongArray>(SOURCE_IDS)?.filter { it > 0L }?.distinct().orEmpty()
             )
-            SOURCE_CATEGORY -> sourceId?.let { ArticleQuery.Source.Category(it) } ?: ArticleQuery.Source.All
+            ArticleQuery.Source.KEY_CATEGORY ->
+                sourceId?.let { ArticleQuery.Source.Category(it) } ?: ArticleQuery.Source.All
+            ArticleQuery.Source.KEY_FAVORITE_FEEDS -> ArticleQuery.Source.FavoriteFeeds
             else -> ArticleQuery.Source.All
         }
         val filter = savedStateHandle.get<String>(FILTER)
@@ -118,6 +114,7 @@ class ArticleListViewModel(
         return ArticleQuery(
             source = source,
             filter = filter,
+            search = savedStateHandle.get<String>(SEARCH).orEmpty(),
             newestFirst = savedStateHandle.get<Boolean>(NEWEST_FIRST) ?: true
         )
     }
@@ -126,13 +123,14 @@ class ArticleListViewModel(
         const val SOURCE_TYPE = "source_type"
         const val SOURCE_ID = "source_id"
         const val SOURCE_IDS = "source_ids"
-        const val SOURCE_FEEDS = "FEEDS"
         const val FILTER = "filter"
+        const val SEARCH = "search"
         const val NEWEST_FIRST = "newest_first"
 
-        const val SOURCE_ALL = "ALL"
-        const val SOURCE_UNCATEGORIZED = "UNCATEGORIZED"
-        const val SOURCE_FEED = "FEED"
-        const val SOURCE_CATEGORY = "CATEGORY"
+        /** A union with no feeds must match nothing; SQL `IN ()` is not portable. */
+        const val NO_SUCH_FEED_ID = -1L
+
+        /** Bounds a pathological paste; the query is a substring scan, not an index lookup. */
+        const val MAX_SEARCH_LENGTH = 200
     }
 }

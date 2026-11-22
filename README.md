@@ -8,6 +8,10 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 - **Feed Management**: Add, edit, and delete RSS feeds
 - **Categories**: Organize feeds into categories
 - **Article List**: View articles sorted by date (newest/oldest)
+- **Navigation drawer**: Every subscribed feed plus All, Unread, Favorites, Favorite Feeds, categories and uncategorized articles, each feed carrying its unread count
+- **Search**: Title and body text search combined with the selected feed/category and read/favorite filter, evaluated in one Room query
+- **Bulk actions**: Mark all articles read, or mark a single feed's articles read from its drawer row
+- **Feed favorites**: Star feeds to build a Favorite Feeds view, separate from starred articles
 - **Article Detail**: Sanitized article text with images and hyperlinks
 - **Read/Unread**: Mark articles as read or unread
 - **Favorites**: Star articles for quick access
@@ -38,7 +42,8 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 
 ### Not in 1.0
 
-Full-text extraction is not offered by this build. In-app search belongs to a later stage.
+Full-text extraction is not exposed in the UI in this build. Dedicated large-width tablet layouts are
+not part of 1.0.
 
 ### Technical Features
 - **Database**: Room database for local storage
@@ -66,8 +71,11 @@ Full-text extraction is not offered by this build. In-app search belongs to a la
 4. **Read Articles**: Tap on any article to view its content
 5. **Mark as Read**: Articles are automatically marked as read when opened
 6. **Favorite Articles**: Tap the star icon on any article
-7. **Filter Articles**: Use the filter chips (All, Unread, Favorites, Newest, Oldest)
-8. **Refresh**: Use the refresh button in the menu to fetch new articles
+7. **Navigate**: Open the drawer to pick a feed, category, favorite feed, or the all/unread/favorites views
+8. **Search**: Use the toolbar search to match titles and article text within the current selection
+9. **Filter Articles**: Use the filter chips (All, Unread, Favorites, Newest, Oldest)
+10. **Mark All Read**: Use the overflow menu for everything, or a feed's drawer row for just that feed
+11. **Refresh**: Use the refresh button in the menu to fetch new articles
 
 ## Project Structure
 

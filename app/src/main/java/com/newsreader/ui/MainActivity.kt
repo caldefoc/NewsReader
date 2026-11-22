@@ -6,9 +6,21 @@ import android.text.format.DateUtils
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.ActionBarDrawerToggle
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.appcompat.widget.SearchView
+import androidx.appcompat.widget.Toolbar
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.AbstractSavedStateViewModelFactory
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
@@ -17,30 +29,42 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.model.Article
+import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import com.newsreader.data.model.FeedUnreadCount
 import com.newsreader.data.prefs.SettingsRepository
+import com.newsreader.data.repository.NewsRepository
 import com.newsreader.service.RssSyncService
+import com.newsreader.service.SyncTrigger
 import com.newsreader.ui.adapter.ArticleAdapter
+import com.newsreader.ui.dialog.AddFeedDialog
 import com.newsreader.ui.main.ArticleListUiState
 import com.newsreader.ui.main.ArticleListViewModel
 import com.newsreader.ui.main.ArticleQuery
-import com.newsreader.service.SyncTrigger
 import com.newsreader.util.NetworkStatus
 import com.newsreader.work.SyncScheduler
 import com.newsreader.work.UpdateOnStartGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
     private lateinit var articleAdapter: ArticleAdapter
     private lateinit var articleListViewModel: ArticleListViewModel
-    private lateinit var repository: com.newsreader.data.repository.NewsRepository
+    private lateinit var repository: NewsRepository
+    private lateinit var drawerLayout: DrawerLayout
+    private lateinit var drawerToggle: ActionBarDrawerToggle
+    private lateinit var drawerItems: LinearLayout
+    private var searchView: SearchView? = null
 
     private val feedMap = mutableMapOf<Long, String>()
 
@@ -49,19 +73,19 @@ class MainActivity : AppCompatActivity() {
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
         val darkMode = prefs.getBoolean("dark_mode", false)
         android.util.Log.d("MainActivity", "onCreate - Dark mode from prefs: $darkMode")
-        
+
         val nightMode = if (darkMode) {
             AppCompatDelegate.MODE_NIGHT_YES
         } else {
             AppCompatDelegate.MODE_NIGHT_NO
         }
         delegate.localNightMode = nightMode
-        
+
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         applyEdgeToEdge(R.id.root, R.id.appBarLayout)
         updateOfflineStatus()
-        
+
         repository = (application as NewsReaderApplication).repository
 
         // "Update on start" is a user-visible switch, so it has to cause a fetch. It is claimed once per
@@ -92,7 +116,6 @@ class MainActivity : AppCompatActivity() {
         setupToolbar()
         setupDrawer()
         setupRecyclerView()
-        setupFeedCategorySpinner()
         setupFilters()
         setupFab()
         restoreSourceSubtitle()
@@ -103,7 +126,8 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (applyNotificationSource(intent)) {
-            findViewById<Chip>(R.id.filterAll).isChecked = true
+            searchView?.setQuery("", false)
+            articleListViewModel.setSearch("")
             restoreSourceSubtitle()
         }
     }
@@ -117,118 +141,260 @@ class MainActivity : AppCompatActivity() {
             else ArticleQuery.Source.Feeds(distinct)
         )
         articleListViewModel.setFilter(ArticleQuery.Filter.ALL)
+        articleListViewModel.setSearch("")
         return true
     }
 
     private fun setupToolbar() {
-        val toolbar = findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
+        val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
-        supportActionBar?.setDisplayHomeAsUpEnabled(false)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.subtitle = getString(R.string.all_feeds)
-        // supportActionBar?.setHomeAsUpIndicator(R.drawable.ic_menu)
-        
-        // drawerLayout = findViewById(R.id.drawerLayout)
-        // toolbar.setNavigationOnClickListener {
-        //     drawerLayout.openDrawer(navigationView)
-        // }
     }
 
+    /**
+     * A data-driven drawer. The feed and category rows are rebuilt from the same Room flows the article
+     * list uses, so an unread badge can never disagree with the list under it. NavigationView is
+     * deliberately avoided: the menu content is data, and every row stays a plain accessible View.
+     */
     private fun setupDrawer() {
-        // Temporarily disabled - NavigationView causing inflation crashes
-        // TODO: Fix NavigationView theme issue
-        /*
-        navigationView = findViewById(R.id.navigationView)
-        
-        // Add header programmatically to avoid inflation issues
-        val headerView = layoutInflater.inflate(R.layout.nav_header, navigationView, false)
-        navigationView.addHeaderView(headerView)
-        
-        navigationView.setNavigationItemSelectedListener { menuItem ->
-            handleNavigationItemSelected(menuItem.itemId)
-            true
+        drawerLayout = findViewById(R.id.drawerLayout)
+        drawerItems = findViewById(R.id.drawerItems)
+        val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        drawerToggle = ActionBarDrawerToggle(
+            this,
+            drawerLayout,
+            toolbar,
+            R.string.navigation_open,
+            R.string.navigation_close
+        )
+        drawerLayout.addDrawerListener(drawerToggle)
+        drawerToggle.syncState()
+
+        // The drawer panel is a sibling of the inset-handled root, so it has to consume the system
+        // bars itself or its top row would sit underneath the status bar on API 35.
+        val panel = findViewById<View>(R.id.drawerPanel)
+        val baseLeft = panel.paddingLeft
+        val baseTop = panel.paddingTop
+        val baseRight = panel.paddingRight
+        val baseBottom = panel.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(panel) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.updatePadding(
+                left = baseLeft + bars.left,
+                top = baseTop + bars.top,
+                right = baseRight + bars.right,
+                bottom = baseBottom + bars.bottom
+            )
+            insets
         }
-        
+
         lifecycleScope.launch {
-            repository.getAllFeeds().collectLatest { feeds ->
-                feeds.forEach { feed ->
-                    feedMap[feed.id] = feed.getEffectiveDisplayName()
-                }
-                updateNavigationMenu()
-            }
-        }
-        */
-    }
-
-    private fun updateNavigationMenu() {
-        // Disabled - NavigationView temporarily removed
-        /*
-        val menu = navigationView.menu
-        menu.removeGroup(R.id.categoriesGroup)
-        menu.removeGroup(R.id.feedsGroup)
-        
-        lifecycleScope.launch {
-            val categories = repository.getAllCategoriesSync()
-            val feeds = repository.getAllFeedsSync()
-            
-            if (categories.isNotEmpty()) {
-                categories.forEach { category ->
-                    menu.add(R.id.categoriesGroup, category.id.toInt(), Menu.NONE, category.name)
-                        .setIcon(android.R.drawable.ic_menu_sort_by_size)
-                }
-            } else {
-                feeds.forEach { feed ->
-                    menu.add(R.id.feedsGroup, feed.id.toInt(), Menu.NONE, feed.name)
-                        .setIcon(android.R.drawable.ic_menu_view)
-                }
-            }
-        }
-        */
-    }
-
-    private fun handleNavigationItemSelected(itemId: Int) {
-        when (itemId) {
-            R.id.navAllArticles -> {
-                articleListViewModel.setSource(ArticleQuery.Source.All)
-                articleListViewModel.setFilter(ArticleQuery.Filter.ALL)
-                supportActionBar?.subtitle = getString(R.string.all_feeds)
-                // drawerLayout.closeDrawers()
-            }
-            R.id.navUnread -> {
-                articleListViewModel.setSource(ArticleQuery.Source.All)
-                articleListViewModel.setFilter(ArticleQuery.Filter.UNREAD)
-                supportActionBar?.subtitle = getString(R.string.all_feeds)
-                // drawerLayout.closeDrawers()
-            }
-            R.id.navFavorites -> {
-                articleListViewModel.setSource(ArticleQuery.Source.All)
-                articleListViewModel.setFilter(ArticleQuery.Filter.FAVORITES)
-                supportActionBar?.subtitle = getString(R.string.all_feeds)
-                // drawerLayout.closeDrawers()
-            }
-            else -> {
-                lifecycleScope.launch {
-                    val category = repository.getCategoryById(itemId.toLong())
-                    val feed = repository.getFeedById(itemId.toLong())
-
-                    when {
-                        category != null -> selectSource(
-                            ArticleQuery.Source.Category(category.id),
-                            category.name
-                        )
-                        feed != null -> selectSource(
-                            ArticleQuery.Source.Feed(feed.id),
-                            feed.getEffectiveDisplayName()
-                        )
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                combine(
+                    repository.getAllFeeds(),
+                    repository.getAllCategories(),
+                    repository.observeUnreadCountsByFeed()
+                ) { feeds, categories, counts -> Triple(feeds, categories, counts) }
+                    .collectLatest { (feeds, categories, counts) ->
+                        feedMap.clear()
+                        feeds.forEach { feedMap[it.id] = feed.getEffectiveDisplayName() }
+                        rebuildDrawer(feeds, categories, counts)
                     }
+            }
+        }
+    }
 
-                    // drawerLayout.closeDrawers()
+    private fun rebuildDrawer(
+        feeds: List<Feed>,
+        categories: List<Category>,
+        counts: List<FeedUnreadCount>
+    ) {
+        val unread = counts.associate { it.feedId to it.unreadCount }
+        drawerItems.removeAllViews()
+
+        addDrawerRow(getString(R.string.all_articles), 0) {
+            selectSource(ArticleQuery.Source.All, ArticleQuery.Filter.ALL, getString(R.string.all_feeds))
+        }
+        addDrawerRow(getString(R.string.unread), unread.values.sum()) {
+            selectSource(ArticleQuery.Source.All, ArticleQuery.Filter.UNREAD, getString(R.string.all_feeds))
+        }
+        addDrawerRow(getString(R.string.favorites), 0) {
+            selectSource(
+                ArticleQuery.Source.All,
+                ArticleQuery.Filter.FAVORITES,
+                getString(R.string.all_feeds)
+            )
+        }
+        addDrawerRow(
+            getString(R.string.favorite_feeds),
+            feeds.filter { it.isFavorite }.sumOf { unread[it.id] ?: 0 }
+        ) {
+            selectSource(
+                ArticleQuery.Source.FavoriteFeeds,
+                ArticleQuery.Filter.ALL,
+                getString(R.string.favorite_feeds)
+            )
+        }
+
+        if (categories.isNotEmpty()) {
+            addDrawerSection(getString(R.string.categories))
+            categories.forEach { category ->
+                val categoryUnread = feeds
+                    .filter { it.categoryId == category.id }
+                    .sumOf { unread[it.id] ?: 0 }
+                addDrawerRow(category.name, categoryUnread) {
+                    selectSource(
+                        ArticleQuery.Source.Category(category.id),
+                        ArticleQuery.Filter.ALL,
+                        category.name
+                    )
                 }
             }
         }
+
+        val uncategorizedFeeds = feeds.filter { it.categoryId == null }
+        if (uncategorizedFeeds.isNotEmpty()) {
+            addDrawerSection(getString(R.string.uncategorized))
+            addDrawerRow(
+                getString(R.string.uncategorized),
+                uncategorizedFeeds.sumOf { unread[it.id] ?: 0 }
+            ) {
+                selectSource(
+                    ArticleQuery.Source.Uncategorized,
+                    ArticleQuery.Filter.ALL,
+                    getString(R.string.uncategorized)
+                )
+            }
+            uncategorizedFeeds.forEach { feed -> addFeedRow(feed, unread[feed.id] ?: 0) }
+        }
+
+        if (feeds.isNotEmpty()) {
+            addDrawerSection(getString(R.string.feeds))
+            feeds.forEach { feed -> addFeedRow(feed, unread[feed.id] ?: 0) }
+        }
+    }
+
+    private fun addFeedRow(feed: Feed, unreadCount: Int) {
+        val name = feed.getEffectiveDisplayName()
+        addDrawerRow(name, unreadCount, feed = feed) {
+            selectSource(ArticleQuery.Source.Feed(feed.id), ArticleQuery.Filter.ALL, name)
+        }
+    }
+
+    private fun addDrawerSection(title: String) {
+        val header = layoutInflater.inflate(R.layout.drawer_section, drawerItems, false) as TextView
+        header.text = title
+        drawerItems.addView(header)
+    }
+
+    private fun addDrawerRow(
+        label: String,
+        unreadCount: Int,
+        feed: Feed? = null,
+        onClick: () -> Unit
+    ) {
+        val row = layoutInflater.inflate(R.layout.drawer_item, drawerItems, false)
+        row.findViewById<TextView>(R.id.drawerItemLabel).text = label
+        val count = row.findViewById<TextView>(R.id.drawerItemCount)
+        if (unreadCount > 0) {
+            count.visibility = View.VISIBLE
+            count.text = unreadCount.toString()
+            // The label and count are decorative for accessibility; one spoken sentence describes both.
+            row.contentDescription = getString(
+                R.string.drawer_row_description,
+                label,
+                resources.getQuantityString(R.plurals.unread_count, unreadCount, unreadCount)
+            )
+        } else {
+            count.visibility = View.GONE
+            row.contentDescription = label
+        }
+        row.setOnClickListener { onClick() }
+
+        if (feed != null) {
+            val menuButton = row.findViewById<ImageButton>(R.id.drawerItemMenu)
+            menuButton.visibility = View.VISIBLE
+            menuButton.contentDescription = getString(R.string.feed_actions, label)
+            menuButton.setOnClickListener { showFeedActions(it, feed) }
+        }
+        drawerItems.addView(row)
+    }
+
+    private fun showFeedActions(anchor: View, feed: Feed) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(Menu.NONE, ACTION_MARK_FEED_READ, 0, getString(R.string.feed_mark_all_read))
+        popup.menu.add(
+            Menu.NONE,
+            ACTION_TOGGLE_FAVORITE,
+            1,
+            getString(
+                if (feed.isFavorite) R.string.feed_remove_favorite else R.string.feed_add_favorite
+            )
+        )
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                ACTION_MARK_FEED_READ -> {
+                    confirmMarkFeedRead(feed)
+                    true
+                }
+                ACTION_TOGGLE_FAVORITE -> {
+                    lifecycleScope.launch {
+                        repository.setFeedFavorite(feed.id, !feed.isFavorite)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
+    }
+
+    private fun confirmMarkFeedRead(feed: Feed) {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.mark_feed_read_title, feed.getEffectiveDisplayName()))
+            .setMessage(R.string.mark_feed_read_message)
+            .setPositiveButton(R.string.mark_read_action) { _, _ ->
+                lifecycleScope.launch {
+                    val count = repository.markFeedRead(feed.id)
+                    Toast.makeText(
+                        this@MainActivity,
+                        resources.getQuantityString(
+                            R.plurals.mark_feed_read_done,
+                            count,
+                            count,
+                            feed.getEffectiveDisplayName()
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmMarkAllRead() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.mark_all_read_title)
+            .setMessage(R.string.mark_all_read_message)
+            .setPositiveButton(R.string.mark_read_action) { _, _ ->
+                lifecycleScope.launch {
+                    val count = repository.markAllRead()
+                    Toast.makeText(
+                        this@MainActivity,
+                        resources.getQuantityString(R.plurals.mark_all_read_done, count, count),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun setupRecyclerView() {
-        val recyclerView = findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.articlesRecyclerView)
+        val recyclerView = findViewById<RecyclerView>(R.id.articlesRecyclerView)
         val swipeRefreshLayout = findViewById<SwipeRefreshLayout>(R.id.swipeRefreshLayout)
 
         articleAdapter = ArticleAdapter(
@@ -240,7 +406,7 @@ class MainActivity : AppCompatActivity() {
                     val newFavoriteStatus = !article.isFavorite
                     repository.updateFavoriteStatus(article.id, newFavoriteStatus)
                     val message = if (newFavoriteStatus) "Added to favorites" else "Removed from favorites"
-                    android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
                 }
             },
             feedMap = feedMap
@@ -268,18 +434,18 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val result = RssSyncService.syncAllFeeds(this@MainActivity, repository, SyncTrigger.MANUAL)
                     if (result.userVisibleError != null || result.wasDeferred) {
-                        android.widget.Toast.makeText(
+                        Toast.makeText(
                             this@MainActivity,
                             result.userVisibleError
                                 ?: "No connection available, syncing was skipped",
-                            android.widget.Toast.LENGTH_SHORT
+                            Toast.LENGTH_SHORT
                         ).show()
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     android.util.Log.e("MainActivity", "Refresh crashed", error)
-                    android.widget.Toast.makeText(this@MainActivity, "Refresh failed", android.widget.Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Refresh failed", Toast.LENGTH_SHORT).show()
                 } finally {
                     swipeRefreshLayout.isRefreshing = false
                 }
@@ -297,91 +463,14 @@ class MainActivity : AppCompatActivity() {
         status.visibility = if (status.text.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
-    private fun setupFeedCategorySpinner() {
-        val feedSelectorButton = findViewById<android.widget.ImageButton>(R.id.feedSelectorButton)
-
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                repository.getAllFeeds().collect { feeds ->
-                    val categories = repository.getAllCategoriesSync()
-
-                    feedSelectorButton.setOnClickListener { view ->
-                        val popup = android.widget.PopupMenu(this@MainActivity, view)
-
-                        popup.menu.add(0, -1, 0, getString(R.string.all_feeds))
-                            .setOnMenuItemClickListener {
-                                selectSource(ArticleQuery.Source.All, getString(R.string.all_feeds))
-                                true
-                            }
-
-                        var menuPosition = 1
-                        categories.forEachIndexed { catIndex, category ->
-                            val categoryItem = popup.menu.add(1, catIndex, menuPosition++, "▼ ${category.name}")
-                            categoryItem.setOnMenuItemClickListener {
-                                selectSource(ArticleQuery.Source.Category(category.id), category.name)
-                                true
-                            }
-
-                            val categoryFeeds = feeds.filter { it.categoryId == category.id }
-                            categoryFeeds.forEach { feed ->
-                                val feedItem = popup.menu.add(2, 1000 + feed.id.toInt(), menuPosition++, "    • ${feed.getEffectiveDisplayName()}")
-                                feedItem.setOnMenuItemClickListener {
-                                    selectSource(
-                                        ArticleQuery.Source.Feed(feed.id),
-                                        feed.getEffectiveDisplayName()
-                                    )
-                                    true
-                                }
-                            }
-                        }
-
-                        val uncategorizedFeeds = feeds.filter { it.categoryId == null }
-                        if (uncategorizedFeeds.isNotEmpty()) {
-                            popup.menu.add(3, -2, menuPosition++, "▼ ${getString(R.string.uncategorized)}")
-                                .setOnMenuItemClickListener {
-                                    selectSource(
-                                        ArticleQuery.Source.Uncategorized,
-                                        getString(R.string.uncategorized)
-                                    )
-                                    true
-                                }
-                            uncategorizedFeeds.forEach { feed ->
-                                val feedItem = popup.menu.add(4, 2000 + feed.id.toInt(), menuPosition++, "    • ${feed.getEffectiveDisplayName()}")
-                                feedItem.setOnMenuItemClickListener {
-                                    selectSource(
-                                        ArticleQuery.Source.Feed(feed.id),
-                                        feed.getEffectiveDisplayName()
-                                    )
-                                    true
-                                }
-                            }
-                        }
-
-                        popup.show()
-                    }
-                }
-            }
-        }
-    }
-
     private fun setupFilters() {
         val filterAll = findViewById<Chip>(R.id.filterAll)
         val filterUnread = findViewById<Chip>(R.id.filterUnread)
         val filterFavorites = findViewById<Chip>(R.id.filterFavorites)
         val filterNewest = findViewById<Chip>(R.id.filterNewest)
         val filterOldest = findViewById<Chip>(R.id.filterOldest)
-        val restoredQuery = articleListViewModel.query.value
-
-        when (restoredQuery.filter) {
-            ArticleQuery.Filter.ALL -> filterAll.isChecked = true
-            ArticleQuery.Filter.UNREAD -> filterUnread.isChecked = true
-            ArticleQuery.Filter.FAVORITES -> filterFavorites.isChecked = true
-        }
-        if (restoredQuery.newestFirst) {
-            filterNewest.isChecked = true
-        } else {
-            filterOldest.isChecked = true
-        }
+        val articleFilterGroup = findViewById<ChipGroup>(R.id.articleFilterChipGroup)
+        val sortGroup = findViewById<ChipGroup>(R.id.sortChipGroup)
 
         filterAll.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) articleListViewModel.setFilter(ArticleQuery.Filter.ALL)
@@ -398,21 +487,44 @@ class MainActivity : AppCompatActivity() {
         filterOldest.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) articleListViewModel.setNewestFirst(false)
         }
+
+        // The query is the single owner; the chips are a view of it. Without this mirror, a drawer
+        // selection or a notification intent could change the filter while the chips kept claiming
+        // something else. ChipGroup.check keeps exactly one chip selected, so selectionRequired never
+        // re-checks a chip this loop is trying to move away from.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                articleListViewModel.query.collect { query ->
+                    val filterId = when (query.filter) {
+                        ArticleQuery.Filter.ALL -> R.id.filterAll
+                        ArticleQuery.Filter.UNREAD -> R.id.filterUnread
+                        ArticleQuery.Filter.FAVORITES -> R.id.filterFavorites
+                    }
+                    if (articleFilterGroup.checkedChipId != filterId) {
+                        articleFilterGroup.check(filterId)
+                    }
+                    val sortId = if (query.newestFirst) R.id.filterNewest else R.id.filterOldest
+                    if (sortGroup.checkedChipId != sortId) {
+                        sortGroup.check(sortId)
+                    }
+                }
+            }
+        }
     }
 
     private fun setupFab() {
         val addFeedListener = View.OnClickListener {
-            val dialog = com.newsreader.ui.dialog.AddFeedDialog()
-            dialog.show(supportFragmentManager, "AddFeedDialog")
+            AddFeedDialog().show(supportFragmentManager, "AddFeedDialog")
         }
-        findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.fabAddFeed)
-            .setOnClickListener(addFeedListener)
+        findViewById<FloatingActionButton>(R.id.fabAddFeed).setOnClickListener(addFeedListener)
         findViewById<View>(R.id.emptyStateAction).setOnClickListener(addFeedListener)
     }
 
-    private fun selectSource(source: ArticleQuery.Source, title: String) {
+    private fun selectSource(source: ArticleQuery.Source, filter: ArticleQuery.Filter, title: String) {
         articleListViewModel.setSource(source)
+        articleListViewModel.setFilter(filter)
         supportActionBar?.subtitle = title
+        drawerLayout.closeDrawers()
     }
 
     private fun restoreSourceSubtitle() {
@@ -422,7 +534,10 @@ class MainActivity : AppCompatActivity() {
             ArticleQuery.Source.Uncategorized -> {
                 supportActionBar?.subtitle = getString(R.string.uncategorized)
             }
-            is ArticleQuery.Source.Feeds -> supportActionBar?.subtitle = "Updated feeds"
+            ArticleQuery.Source.FavoriteFeeds -> {
+                supportActionBar?.subtitle = getString(R.string.favorite_feeds)
+            }
+            is ArticleQuery.Source.Feeds -> supportActionBar?.subtitle = getString(R.string.updated_feeds)
             is ArticleQuery.Source.Feed -> lifecycleScope.launch {
                 val title = repository.getFeedById(source.id)?.getEffectiveDisplayName()
                     ?: getString(R.string.feeds)
@@ -454,15 +569,8 @@ class MainActivity : AppCompatActivity() {
                         }
                         ArticleListUiState.Empty -> {
                             articleAdapter.submitList(emptyList())
-                            emptyText.visibility = View.VISIBLE
-                            emptyAction.visibility = View.VISIBLE
-                            emptyText.setText(
-                                if (repository.getAllFeedsSync().isEmpty()) {
-                                    R.string.no_feeds
-                                } else {
-                                    R.string.no_articles
-                                }
-                            )
+                            emptyAction.visibility = View.GONE
+                            renderEmptyState(emptyText, emptyAction)
                         }
                         is ArticleListUiState.Content -> {
                             articleAdapter.submitList(state.articles)
@@ -475,11 +583,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderEmptyState(emptyText: TextView, emptyAction: View) {
+        val query = articleListViewModel.query.value
+        val textRes = when {
+            query.search.isNotBlank() -> R.string.no_search_results
+            query.source is ArticleQuery.Source.FavoriteFeeds -> R.string.no_favorite_feeds
+            query.filter == ArticleQuery.Filter.FAVORITES -> R.string.no_favorite_articles
+            repository.getAllFeedsSync().isEmpty() -> R.string.no_feeds
+            else -> R.string.no_articles
+        }
+        emptyText.visibility = View.VISIBLE
+        emptyText.setText(textRes)
+        // "Add Feed" is only the honest next step when there is nothing to read because nothing is subscribed.
+        emptyAction.visibility = if (textRes == R.string.no_feeds) View.VISIBLE else View.GONE
+    }
+
     private fun openArticleDetail(article: Article) {
         val intent = Intent(this, ArticleDetailActivity::class.java)
         intent.putExtra("article_id", article.id)
         startActivity(intent)
-        
+
         // Mark as read
         lifecycleScope.launch {
             repository.updateReadStatus(article.id, true)
@@ -488,13 +611,38 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.main_menu, menu)
+        val searchItem = menu.findItem(R.id.menu_search)
+        val search = searchItem?.actionView as? SearchView
+        searchView = search
+        search?.queryHint = getString(R.string.search_hint)
+        // Restore the query before attaching the listener so restoration is not echoed back as an edit.
+        search?.setQuery(articleListViewModel.query.value.search, false)
+        search?.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
+            override fun onQueryTextSubmit(query: String?): Boolean {
+                articleListViewModel.setSearch(query.orEmpty())
+                search.clearFocus()
+                return true
+            }
+
+            override fun onQueryTextChange(newText: String?): Boolean {
+                articleListViewModel.setSearch(newText.orEmpty())
+                return true
+            }
+        })
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (::drawerToggle.isInitialized && drawerToggle.onOptionsItemSelected(item)) {
+            return true
+        }
         return when (item.itemId) {
             R.id.menu_refresh -> {
                 refreshFeeds()
+                true
+            }
+            R.id.menu_mark_all_read -> {
+                confirmMarkAllRead()
                 true
             }
             R.id.menu_settings -> {
@@ -520,25 +668,24 @@ class MainActivity : AppCompatActivity() {
             try {
                 val result = RssSyncService.syncAllFeeds(this@MainActivity, repository, SyncTrigger.MANUAL)
                 if (result.userVisibleError != null || result.wasDeferred) {
-                    android.widget.Toast.makeText(
+                    Toast.makeText(
                         this@MainActivity,
                         result.userVisibleError ?: "No connection available, syncing was skipped",
-                        android.widget.Toast.LENGTH_SHORT
+                        Toast.LENGTH_SHORT
                     ).show()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.e("MainActivity", "Refresh crashed", error)
-                android.widget.Toast.makeText(this@MainActivity, "Refresh failed", android.widget.Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Refresh failed", Toast.LENGTH_SHORT).show()
             }
         }
     }
-    
+
     override fun onResume() {
         super.onResume()
         updateOfflineStatus()
-        updateNavigationMenu()
     }
 
     /**
@@ -553,6 +700,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_NOTIFICATION_FEED_IDS = "notification_feed_ids"
+        private const val ACTION_MARK_FEED_READ = 1
+        private const val ACTION_TOGGLE_FAVORITE = 2
 
         /**
          * The text of the main screen's sync status line, or `null` when there is nothing honest to say.

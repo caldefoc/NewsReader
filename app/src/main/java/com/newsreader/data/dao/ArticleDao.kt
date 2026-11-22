@@ -2,6 +2,7 @@ package com.newsreader.data.dao
 
 import androidx.room.*
 import com.newsreader.data.model.Article
+import com.newsreader.data.model.FeedUnreadCount
 import kotlinx.coroutines.flow.Flow
 
 /** Room reports an ignored insert as -1, which is exactly what sync callers read as "not new". */
@@ -26,6 +27,70 @@ interface ArticleDao {
     
     @Query("SELECT * FROM articles WHERE isRead = 0 ORDER BY pubDate DESC, id DESC")
     fun getUnreadArticles(): Flow<List<Article>>
+
+    /**
+     * The one query behind the reading surface. Source selection, unread/favorite filtering, the text
+     * query and ordering are all composed here, so the list screen never filters a page in memory and
+     * every combination observes the same Room tables.
+     *
+     * [sourceType] is one of the `ArticleQuery.Source` keys; [sourceIds] is only read for `FEEDS` and
+     * the ViewModel substitutes a non-existent id for an empty union so the `IN` list is never empty.
+     * [sortNewestFirst] is 1/0 because SQLite has no boolean type; the CASE arms make exactly one
+     * ordering active and the id tie-breaker keeps equal timestamps deterministic.
+     *
+     * Search covers the title, the feed-owned body (description/content) and any extracted reader HTML,
+     * which is the same text the detail screen renders. LIKE is intentionally case-insensitive for
+     * ASCII and works on every API level without an FTS table.
+     */
+    @Query("""
+        SELECT a.* FROM articles AS a
+        LEFT JOIN feeds AS f ON f.id = a.feedId
+        LEFT JOIN reader_content AS rc ON rc.articleId = a.id
+        WHERE (
+            :sourceType = 'ALL'
+            OR (:sourceType = 'UNCATEGORIZED' AND f.categoryId IS NULL)
+            OR (:sourceType = 'FEED' AND a.feedId = :sourceId)
+            OR (:sourceType = 'FEEDS' AND a.feedId IN (:sourceIds))
+            OR (:sourceType = 'CATEGORY' AND f.categoryId = :sourceId)
+            OR (:sourceType = 'FAVORITE_FEEDS' AND f.isFavorite = 1)
+        )
+        AND (
+            :filterType = 'ALL'
+            OR (:filterType = 'UNREAD' AND a.isRead = 0)
+            OR (:filterType = 'FAVORITES' AND a.isFavorite = 1)
+        )
+        AND (
+            :search = ''
+            OR a.title LIKE '%' || :search || '%'
+            OR a.description LIKE '%' || :search || '%'
+            OR a.content LIKE '%' || :search || '%'
+            OR a.author LIKE '%' || :search || '%'
+            OR rc.html LIKE '%' || :search || '%'
+        )
+        ORDER BY
+            CASE WHEN :sortNewestFirst = 1 THEN a.pubDate END DESC,
+            CASE WHEN :sortNewestFirst = 1 THEN a.id END DESC,
+            CASE WHEN :sortNewestFirst = 0 THEN a.pubDate END ASC,
+            CASE WHEN :sortNewestFirst = 0 THEN a.id END ASC
+    """)
+    fun observeArticles(
+        sourceType: String,
+        sourceId: Long,
+        sourceIds: List<Long>,
+        filterType: String,
+        search: String,
+        sortNewestFirst: Int
+    ): Flow<List<Article>>
+
+    /** Unread counts for every feed that has any, used by the navigation drawer badges. */
+    @Query("SELECT feedId, COUNT(*) AS unreadCount FROM articles WHERE isRead = 0 GROUP BY feedId")
+    fun observeUnreadCountsByFeed(): Flow<List<FeedUnreadCount>>
+
+    @Query("SELECT COUNT(*) FROM articles WHERE isRead = 0")
+    fun observeUnreadCount(): Flow<Int>
+
+    @Query("SELECT * FROM articles WHERE id = :id")
+    fun observeArticleById(id: Long): Flow<Article?>
     
     @Query("SELECT * FROM articles WHERE id = :id")
     suspend fun getArticleById(id: Long): Article?
@@ -110,6 +175,14 @@ interface ArticleDao {
     
     @Query("UPDATE articles SET isRead = :isRead WHERE id = :id")
     suspend fun updateReadStatus(id: Long, isRead: Boolean)
+
+    /** Marks every unread article read; returns how many rows changed for an honest toast. */
+    @Query("UPDATE articles SET isRead = 1 WHERE isRead = 0")
+    suspend fun markAllRead(): Int
+
+    /** Marks one feed's unread articles read, used by the per-feed drawer action. */
+    @Query("UPDATE articles SET isRead = 1 WHERE feedId = :feedId AND isRead = 0")
+    suspend fun markFeedRead(feedId: Long): Int
     
     @Query("UPDATE articles SET isFavorite = :isFavorite WHERE id = :id")
     suspend fun updateFavoriteStatus(id: Long, isFavorite: Boolean)

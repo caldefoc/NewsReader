@@ -66,11 +66,37 @@ class NotificationNavigationTest {
         repository = mockk()
         every { repository.getAllArticles() } returns MutableStateFlow(articles)
         every { repository.getArticlesByFeed(any()) } answers { flowOf(articles.filter { it.feedId == firstArg<Long>() }) }
+        every { repository.observeArticles(any(), any(), any(), any(), any(), any()) } answers {
+            val sourceType = firstArg<String>()
+            val sourceId = arg<Long>(1)
+            val sourceIds = arg<List<Long>>(2)
+            val filterType = arg<String>(3)
+            val search = arg<String>(4)
+            articles.filter { article ->
+                val sourceMatches = when (sourceType) {
+                    "FEED" -> article.feedId == sourceId
+                    "FEEDS" -> article.feedId in sourceIds
+                    else -> true
+                }
+                val filterMatches = when (filterType) {
+                    "UNREAD" -> !article.isRead
+                    "FAVORITES" -> article.isFavorite
+                    else -> true
+                }
+                val searchMatches = search.isEmpty() || article.title.contains(search, ignoreCase = true)
+                sourceMatches && filterMatches && searchMatches
+            }.let { flowOf(it) }
+        }
+        every { repository.observeUnreadCountsByFeed() } returns flowOf(emptyList())
         every { repository.getAllFeeds() } returns flowOf((1L..3L).map { Feed(id = it, name = "Feed $it", url = "https://example.com/$it") })
+        every { repository.getAllCategories() } returns flowOf(emptyList())
         coEvery { repository.getAllCategoriesSync() } returns emptyList()
         coEvery { repository.getAllFeedsSync() } returns listOf(Feed(id = 1, name = "Feed", url = "https://example.com"))
         coEvery { repository.getFeedById(any()) } answers { Feed(id = firstArg(), name = "Feed ${firstArg<Long>()}", displayName = "Source ${firstArg<Long>()}", url = "https://example.com") }
         coEvery { repository.getArticleById(any()) } answers { articles.find { it.id == firstArg<Long>() } }
+        every { repository.observeArticleById(any()) } answers {
+            flowOf(articles.find { it.id == firstArg<Long>() })
+        }
         coEvery { repository.updateReadStatus(any(), any()) } just Runs
         originalRepository = repositoryField.get(app)
         repositoryField.set(app, lazyOf(repository))

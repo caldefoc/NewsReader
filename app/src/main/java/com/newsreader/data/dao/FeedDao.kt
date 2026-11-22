@@ -43,6 +43,10 @@ interface FeedDao {
     @Update
     suspend fun updateFeed(feed: Feed)
 
+    /** Narrow favorite toggle for the drawer: it cannot disturb the validated feed URL or any sync field. */
+    @Query("UPDATE feeds SET isFavorite = :isFavorite WHERE id = :feedId")
+    suspend fun updateFeedFavorite(feedId: Long, isFavorite: Boolean)
+
     /**
      * Routine sync metadata refresh. `name` and `displayName` are user-owned and are deliberately
      * absent from the SET list: the channel title inside an RSS document is not the name the user

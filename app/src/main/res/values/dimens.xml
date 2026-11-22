@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- One place for the few dimensions that are structural rather than per-screen. -->
+    <dimen name="drawer_width">288dp</dimen>
+    <dimen name="touch_target_min">48dp</dimen>
+    <dimen name="spacing_small">8dp</dimen>
+    <dimen name="spacing_medium">16dp</dimen>
+    <dimen name="article_thumbnail_height">140dp</dimen>
+    <dimen name="drawer_header_vertical_padding">20dp</dimen>
+</resources>

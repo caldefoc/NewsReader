@@ -18,12 +18,15 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.download.DownloadStore
+import com.newsreader.data.model.Article
 import com.newsreader.data.model.DownloadItem
 import com.newsreader.data.model.DownloadKind
 import com.newsreader.data.model.ReaderContent
@@ -51,6 +54,9 @@ class ArticleDetailActivity : AppCompatActivity() {
     private var downloadedMedia: DownloadItem? = null
     @Volatile private var offline: Boolean = false
     private var readerDestroyed = false
+    private var currentArticle: Article? = null
+    private var bodySignature: String? = null
+    private var markReadOnFirstLoad = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,7 +72,8 @@ class ArticleDetailActivity : AppCompatActivity() {
         setupToolbar()
         webView = findViewById(R.id.articleWebView)
         configureWebView()
-        loadArticle(markRead = savedInstanceState == null)
+        markReadOnFirstLoad = savedInstanceState == null
+        observeArticle()
     }
 
     override fun onResume() {
@@ -77,7 +84,8 @@ class ArticleDetailActivity : AppCompatActivity() {
             // cache-only loading, and the offline label matches the device state.
             offline = nowOffline
             updateOfflineLabel()
-            loadArticle(markRead = false)
+            bodySignature = null
+            currentArticle?.let { renderBodyIfNeeded(it) }
         }
     }
 
@@ -153,86 +161,135 @@ class ArticleDetailActivity : AppCompatActivity() {
         supportActionBar?.setTitle(R.string.app_name)
     }
 
-    private fun loadArticle(markRead: Boolean) {
+    /**
+     * The detail screen reads the same Room row the list observes instead of taking a one-shot
+     * snapshot. Marking an article read here therefore updates the list behind it, and a sync that
+     * repairs the title or body is reflected without re-entering the screen.
+     */
+    private fun observeArticle() {
         lifecycleScope.launch {
-            val article = repository.getArticleById(articleId)
-            ensureActive()
-            article?.let {
-                if (markRead) repository.updateReadStatus(it.id, true)
-                ensureActive()
-                articleTitle = it.title
-                articleLink = it.link
-                isFavorite = it.isFavorite
-                downloadedMedia = downloadStore.completedForArticle(it.id)
-                    .firstOrNull { item ->
-                        item.kind == DownloadKind.MEDIA &&
-                            item.localPath?.let { path -> File(path).isFile } == true
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.observeArticleById(articleId).collect { article ->
+                    if (article == null) return@collect
+                    currentArticle = article
+                    applyArticleMetadata(article)
+                    if (markReadOnFirstLoad) {
+                        markReadOnFirstLoad = false
+                        if (!article.isRead) repository.updateReadStatus(article.id, true)
                     }
-                invalidateOptionsMenu() // Update menu icons
-                
-                findViewById<android.widget.TextView>(R.id.articleTitle).text = it.title
-                
-                val feed = repository.getFeedById(it.feedId)
-                ensureActive()
-                findViewById<android.widget.TextView>(R.id.articleSource).text = feed?.getEffectiveDisplayName() ?: "Unknown"
-                findViewById<android.widget.TextView>(R.id.articleDate).text = formatDate(it.pubDate)
-
-                // Existing summary/description wins; only when the feed enables full-text fetching and
-                // supplied no body do we extract a reader document. Reader text lives in its own table
-                // (`reader_content`) and is never written into the feed-owned `content` column.
-                val readerRequested = feed?.retrieveFullText == true &&
-                    it.link.isNotEmpty() && it.content.isEmpty() && it.description.isEmpty()
-                val storedReader = if (readerRequested) {
-                    repository.getReaderContent(it.id)?.html?.takeIf { html -> html.isNotEmpty() }
-                } else {
-                    null
+                    renderBodyIfNeeded(article)
                 }
-                ensureActive()
+            }
+        }
+    }
 
-                val readerHtml = storedReader ?: if (readerRequested && !offline) {
-                    val fullContent = RssParser().fetchFullContent(it.link)
+    private fun applyArticleMetadata(article: Article) {
+        articleTitle = article.title
+        articleLink = article.link
+        isFavorite = article.isFavorite
+        findViewById<TextView>(R.id.articleTitle).text = article.title
+        invalidateOptionsMenu()
+
+        lifecycleScope.launch {
+            val feed = repository.getFeedById(article.feedId)
+            if (currentArticle?.id != article.id) return@launch
+            findViewById<TextView>(R.id.articleSource).text =
+                feed?.getEffectiveDisplayName() ?: getString(R.string.unknown_source)
+            findViewById<TextView>(R.id.articleDate).text = formatDate(article.pubDate)
+        }
+        lifecycleScope.launch {
+            downloadedMedia = downloadStore.completedForArticle(article.id)
+                .firstOrNull { item ->
+                    item.kind == DownloadKind.MEDIA &&
+                        item.localPath?.let { path -> File(path).isFile } == true
+                }
+            invalidateOptionsMenu()
+        }
+    }
+
+    /**
+     * Read/favorite toggles re-emit the same row; only a change to the rendered fields (or to
+     * connectivity) should reload the WebView. The signature deliberately omits `isRead` and
+     * `isFavorite`, which are user state, not article body.
+     */
+    private fun renderBodyIfNeeded(article: Article) {
+        val signature = listOf(
+            article.id,
+            article.feedId,
+            article.link,
+            article.content.length,
+            article.content.hashCode(),
+            article.description.length,
+            article.description.hashCode(),
+            offline
+        ).joinToString("|")
+        if (signature == bodySignature) return
+        bodySignature = signature
+        loadBody(article)
+    }
+
+    private fun loadBody(article: Article) {
+        val renderSignature = bodySignature
+        lifecycleScope.launch {
+            val feed = repository.getFeedById(article.feedId)
+            ensureActive()
+            if (readerDestroyed || currentArticle?.id != article.id) return@launch
+
+            // Existing summary/description wins; only when the feed enables full-text fetching and
+            // supplied no body do we extract a reader document. Reader text lives in its own table
+            // (`reader_content`) and is never written into the feed-owned `content` column.
+            val readerRequested = feed?.retrieveFullText == true &&
+                article.link.isNotEmpty() && article.content.isEmpty() && article.description.isEmpty()
+            val storedReader = if (readerRequested) {
+                repository.getReaderContent(article.id)?.html?.takeIf { html -> html.isNotEmpty() }
+            } else {
+                null
+            }
+            ensureActive()
+
+            val readerHtml = storedReader ?: if (readerRequested && !offline) {
+                val fullContent = RssParser().fetchFullContent(article.link)
+                ensureActive()
+                if (fullContent.isEmpty()) {
+                    null
+                } else {
+                    val document = withContext(Dispatchers.Default) {
+                        ReadabilityExtractor.extract(fullContent, article.link)
+                    }
                     ensureActive()
-                    if (fullContent.isEmpty()) {
+                    if (document == null || document.html.isEmpty()) {
                         null
                     } else {
-                        val document = withContext(Dispatchers.Default) {
-                            ReadabilityExtractor.extract(fullContent, it.link)
-                        }
-                        ensureActive()
-                        if (document == null || document.html.isEmpty()) {
-                            null
-                        } else {
-                            // Persist only the sanitized extraction, never the original page HTML.
-                            repository.saveReaderContent(
-                                ReaderContent(
-                                    articleId = it.id,
-                                    title = document.title,
-                                    byline = document.byline,
-                                    html = document.html,
-                                    fetchedAt = System.currentTimeMillis()
-                                )
+                        // Persist only the sanitized extraction, never the original page HTML.
+                        repository.saveReaderContent(
+                            ReaderContent(
+                                articleId = article.id,
+                                title = document.title,
+                                byline = document.byline,
+                                html = document.html,
+                                fetchedAt = System.currentTimeMillis()
                             )
-                            ensureActive()
-                            document.html
-                        }
+                        )
+                        ensureActive()
+                        document.html
                     }
-                } else {
-                    null
                 }
+            } else {
+                null
+            }
 
-                // Fallback chain: reader HTML -> summary -> description -> explicit empty state.
-                val rawContent = readerHtml
-                    ?: it.content.takeIf { body -> body.isNotEmpty() }
-                    ?: it.description.takeIf { body -> body.isNotEmpty() }
-                    ?: noArticleTextBody(it.link)
-                val sanitized = withContext(Dispatchers.Default) {
-                    HtmlSanitizer.sanitize(rawContent, it.link)
-                }
-                ensureActive()
-                if (!readerDestroyed) {
-                    webView.loadDataWithBaseURL(HtmlSanitizer.validatedArticleUrl(it.link),
-                        wrapHtml(sanitized), "text/html", "UTF-8", null)
-                }
+            // Fallback chain: reader HTML -> summary -> description -> explicit empty state.
+            val rawContent = readerHtml
+                ?: article.content.takeIf { body -> body.isNotEmpty() }
+                ?: article.description.takeIf { body -> body.isNotEmpty() }
+                ?: noArticleTextBody(article.link)
+            val sanitized = withContext(Dispatchers.Default) {
+                HtmlSanitizer.sanitize(rawContent, article.link)
+            }
+            ensureActive()
+            if (!readerDestroyed && bodySignature == renderSignature) {
+                webView.loadDataWithBaseURL(HtmlSanitizer.validatedArticleUrl(article.link),
+                    wrapHtml(sanitized), "text/html", "UTF-8", null)
             }
         }
     }
@@ -359,17 +416,14 @@ class ArticleDetailActivity : AppCompatActivity() {
             }
             R.id.menu_favorite -> {
                 lifecycleScope.launch {
-                    val article = repository.getArticleById(articleId)
-                    article?.let {
-                        val newStatus = !it.isFavorite
-                        repository.updateFavoriteStatus(articleId, newStatus)
-                        isFavorite = newStatus
-                        invalidateOptionsMenu() // Update star icon
-                        
-                        // Show toast feedback
-                        val message = if (newStatus) "Added to favorites" else "Removed from favorites"
-                        android.widget.Toast.makeText(this@ArticleDetailActivity, message, android.widget.Toast.LENGTH_SHORT).show()
-                    }
+                    val newStatus = !isFavorite
+                    repository.updateFavoriteStatus(articleId, newStatus)
+                    isFavorite = newStatus
+                    invalidateOptionsMenu() // Update star icon
+
+                    // Show toast feedback
+                    val message = if (newStatus) "Added to favorites" else "Removed from favorites"
+                    Toast.makeText(this@ArticleDetailActivity, message, Toast.LENGTH_SHORT).show()
                 }
                 true
             }

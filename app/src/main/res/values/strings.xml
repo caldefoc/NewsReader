@@ -9,6 +9,44 @@
     <string name="filter_favorites">Favorites Only</string>
     <string name="filter_source">By Source</string>
     <string name="filter_all">All Articles</string>
+    <string name="chip_all">All</string>
+    <string name="chip_favorites">Favorites</string>
+    <string name="chip_newest">Newest</string>
+    <string name="chip_oldest">Oldest</string>
+    <string name="select_source">Select feed or category</string>
+    <string name="navigation_open">Open navigation menu</string>
+    <string name="navigation_close">Close navigation menu</string>
+    <string name="favorite_feeds">Favorite Feeds</string>
+    <string name="search_hint">Search titles and text</string>
+    <string name="menu_search">Search</string>
+    <string name="menu_mark_all_read">Mark All Read</string>
+    <string name="no_search_results">No articles match your search</string>
+    <string name="no_favorite_articles">No favorite articles yet</string>
+    <string name="no_favorite_feeds">No favorite feeds yet</string>
+    <string name="feed_actions">More actions for %1$s</string>
+    <string name="drawer_row_description">%1$s, %2$s</string>
+    <string name="updated_feeds">Updated feeds</string>
+    <string name="unknown_source">Unknown</string>
+    <string name="feed_mark_all_read">Mark all read</string>
+    <string name="feed_add_favorite">Add to favorite feeds</string>
+    <string name="feed_remove_favorite">Remove from favorite feeds</string>
+    <string name="mark_all_read_title">Mark all articles read?</string>
+    <string name="mark_all_read_message">Every unread article will be marked read. Article content is not deleted.</string>
+    <string name="mark_feed_read_title">Mark %1$s read?</string>
+    <string name="mark_feed_read_message">Every unread article in this feed will be marked read.</string>
+    <string name="mark_read_action">Mark read</string>
+    <plurals name="unread_count">
+        <item quantity="one">%d unread</item>
+        <item quantity="other">%d unread</item>
+    </plurals>
+    <plurals name="mark_all_read_done">
+        <item quantity="one">Marked %d article as read</item>
+        <item quantity="other">Marked %d articles as read</item>
+    </plurals>
+    <plurals name="mark_feed_read_done">
+        <item quantity="one">Marked %1$d article in %2$s as read</item>
+        <item quantity="other">Marked %1$d articles in %2$s as read</item>
+    </plurals>
     <string name="article_read">Mark as Read</string>
     <string name="article_unread">Mark as Unread</string>
     <string name="article_favorite">Add to Favorites</string>

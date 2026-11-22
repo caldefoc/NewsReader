@@ -9,6 +9,7 @@ import com.newsreader.data.dao.ReaderContentDao
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import com.newsreader.data.model.FeedUnreadCount
 import com.newsreader.data.model.ReaderContent
 import com.newsreader.data.remote.FeedFetchException
 import com.newsreader.data.remote.FeedUrlPolicy
@@ -70,6 +71,10 @@ class NewsRepository(
         feedDao.updateFeed(feed.copy(url = validateFeedUrl(feed.url, excludingFeedId = feed.id)))
     }
 
+    /** Local-only feed favorite used by the drawer; never travels in OPML. */
+    suspend fun setFeedFavorite(feedId: Long, isFavorite: Boolean) =
+        feedDao.updateFeedFavorite(feedId, isFavorite)
+
     /** Early dialog feedback; writes repeat this check inside the same Room transaction as the write. */
     suspend fun validateFeedUrl(url: String, excludingFeedId: Long? = null): String {
         val normalized = FeedUrlPolicy.normalize(url)
@@ -107,6 +112,34 @@ class NewsRepository(
     fun getFavoriteArticles(): Flow<List<Article>> = articleDao.getFavoriteArticles()
     fun getUnreadArticles(): Flow<List<Article>> = articleDao.getUnreadArticles()
     suspend fun getArticleById(id: Long): Article? = articleDao.getArticleById(id)
+    fun observeArticleById(id: Long): Flow<Article?> = articleDao.observeArticleById(id)
+
+    /**
+     * The single reading-surface stream. Every combination of source, filter, text query and order is
+     * evaluated by Room, so callers do not filter or sort an already-loaded page in memory.
+     */
+    fun observeArticles(
+        sourceType: String,
+        sourceId: Long,
+        sourceIds: List<Long>,
+        filterType: String,
+        search: String,
+        newestFirst: Boolean
+    ): Flow<List<Article>> = articleDao.observeArticles(
+        sourceType = sourceType,
+        sourceId = sourceId,
+        sourceIds = sourceIds,
+        filterType = filterType,
+        search = search,
+        sortNewestFirst = if (newestFirst) 1 else 0
+    )
+
+    fun observeUnreadCountsByFeed(): Flow<List<FeedUnreadCount>> =
+        articleDao.observeUnreadCountsByFeed()
+
+    fun observeUnreadCount(): Flow<Int> = articleDao.observeUnreadCount()
+    suspend fun markAllRead(): Int = articleDao.markAllRead()
+    suspend fun markFeedRead(feedId: Long): Int = articleDao.markFeedRead(feedId)
     suspend fun getArticleByGuid(guid: String, feedId: Long): Article? = articleDao.getArticleByGuid(guid, feedId)
     suspend fun insertArticle(article: Article): Long = articleDao.insertArticle(article)
     suspend fun insertArticles(articles: List<Article>) = articleDao.insertArticles(articles)

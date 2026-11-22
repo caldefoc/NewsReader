@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.newsreader.data.database.NewsReaderDatabase
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Feed
+import com.newsreader.data.model.FeedUnreadCount
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
@@ -140,11 +141,27 @@ class ArticleSyncUpsertTest {
 
         override suspend fun updateFetchedMetadata(
             guid: String, feedId: Long, title: String, link: String, description: String,
-            content: String, pubDate: Long, author: String, imageUrl: String
+            content: String, pubDate: Long, author: String, imageUrl: String,
+            enclosureUrl: String, enclosureType: String, externalUrl: String?,
+            mediaDurationMillis: Long
         ) {
             repairedMetadata = listOf(guid, feedId, title, link, description, content, pubDate, author, imageUrl)
-            delegate.updateFetchedMetadata(guid, feedId, title, link, description, content, pubDate, author, imageUrl)
+            delegate.updateFetchedMetadata(
+                guid, feedId, title, link, description, content, pubDate, author, imageUrl,
+                enclosureUrl, enclosureType, externalUrl, mediaDurationMillis
+            )
         }
+
+        override fun observeArticles(
+            sourceType: String, sourceId: Long, sourceIds: List<Long>, filterType: String,
+            search: String, sortNewestFirst: Int
+        ): Flow<List<Article>> = unsupported()
+
+        override fun observeUnreadCountsByFeed(): Flow<List<FeedUnreadCount>> = unsupported()
+        override fun observeUnreadCount(): Flow<Int> = unsupported()
+        override fun observeArticleById(id: Long): Flow<Article?> = unsupported()
+        override suspend fun markAllRead(): Int = unsupported()
+        override suspend fun markFeedRead(feedId: Long): Int = unsupported()
 
         override fun getAllArticles(): Flow<List<Article>> = unsupported()
         override fun getArticlesByFeed(feedId: Long): Flow<List<Article>> = unsupported()

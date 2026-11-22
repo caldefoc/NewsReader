@@ -1,30 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.drawerlayout.widget.DrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/root"
+    android:id="@+id/drawerLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     tools:context=".ui.MainActivity">
 
-    <com.google.android.material.appbar.AppBarLayout
-        android:id="@+id/appBarLayout"
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/root"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:theme="@style/Theme.NewsReader.AppBarOverlay"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        android:layout_height="match_parent">
 
-        <androidx.appcompat.widget.Toolbar
-            android:id="@+id/toolbar"
+        <com.google.android.material.appbar.AppBarLayout
+            android:id="@+id/appBarLayout"
             android:layout_width="match_parent"
-            android:layout_height="?attr/actionBarSize"
-            android:background="?attr/colorPrimary"
-            app:logo="@mipmap/ic_launcher_foreground"
-            app:popupTheme="@style/Theme.NewsReader.PopupOverlay" />
+            android:layout_height="wrap_content"
+            android:theme="@style/Theme.NewsReader.AppBarOverlay"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
 
-    </com.google.android.material.appbar.AppBarLayout>
+            <androidx.appcompat.widget.Toolbar
+                android:id="@+id/toolbar"
+                android:layout_width="match_parent"
+                android:layout_height="?attr/actionBarSize"
+                android:background="?attr/colorPrimary"
+                app:logo="@mipmap/ic_launcher_foreground"
+                app:popupTheme="@style/Theme.NewsReader.PopupOverlay" />
+
+        </com.google.android.material.appbar.AppBarLayout>
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/contentLayout"
@@ -41,8 +46,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:background="?attr/colorSurface"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
+                android:paddingStart="@dimen/spacing_medium"
+                android:paddingEnd="@dimen/spacing_medium"
                 android:paddingTop="6dp"
                 android:paddingBottom="6dp"
                 android:text="@string/offline_banner"
@@ -57,28 +62,18 @@
                 android:id="@+id/filterChipGroup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:padding="8dp"
-                app:singleSelection="false"
+                android:padding="@dimen/spacing_small"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/offlineStatusText">
-
-                <ImageButton
-                    android:id="@+id/feedSelectorButton"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:src="@android:drawable/arrow_down_float"
-                    android:tint="?attr/colorPrimary"
-                    android:contentDescription="Select Feed or Category"
-                    android:scaleType="center" />
+                app:layout_constraintTop_toBottomOf="@+id/offlineStatusText"
+                app:singleSelection="false">
 
                 <com.google.android.material.chip.ChipGroup
                     android:id="@+id/articleFilterChipGroup"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    app:singleSelection="true"
-                    app:selectionRequired="true">
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/filterAll"
@@ -86,7 +81,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:checked="true"
-                        android:text="All" />
+                        android:text="@string/chip_all" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/filterUnread"
@@ -100,7 +95,7 @@
                         style="@style/Widget.MaterialComponents.Chip.Choice"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Favorites" />
+                        android:text="@string/chip_favorites" />
 
                 </com.google.android.material.chip.ChipGroup>
 
@@ -108,8 +103,8 @@
                     android:id="@+id/sortChipGroup"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    app:singleSelection="true"
-                    app:selectionRequired="true">
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/filterNewest"
@@ -117,14 +112,14 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:checked="true"
-                        android:text="Newest" />
+                        android:text="@string/chip_newest" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/filterOldest"
                         style="@style/Widget.MaterialComponents.Chip.Choice"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Oldest" />
+                        android:text="@string/chip_oldest" />
 
                 </com.google.android.material.chip.ChipGroup>
 
@@ -136,11 +131,11 @@
                 android:id="@+id/syncStatusText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
+                android:paddingStart="@dimen/spacing_medium"
+                android:paddingEnd="@dimen/spacing_medium"
                 android:paddingBottom="4dp"
-                android:textSize="13sp"
                 android:textColor="?android:attr/textColorSecondary"
+                android:textSize="13sp"
                 android:visibility="gone"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
@@ -155,13 +150,13 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/syncStatusText">
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/articlesRecyclerView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:padding="8dp"
-                tools:listitem="@layout/item_article" />
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/articlesRecyclerView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:padding="@dimen/spacing_small"
+                    tools:listitem="@layout/item_article" />
 
             </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
@@ -169,11 +164,11 @@
                 android:id="@+id/emptyStateText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:gravity="center"
+                android:padding="@dimen/spacing_medium"
                 android:text="@string/no_articles"
                 android:textSize="16sp"
                 android:visibility="gone"
-                android:gravity="center"
-                android:padding="16dp"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
@@ -195,10 +190,54 @@
             android:id="@+id/fabAddFeed"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_margin="16dp"
+            android:layout_margin="@dimen/spacing_medium"
+            android:contentDescription="@string/add_feed"
             android:src="@android:drawable/ic_input_add"
-            android:contentDescription="Add Feed"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent" />
 
-</androidx.constraintlayout.widget.ConstraintLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <!-- Drawer rows are built in MainActivity so the feed list and its unread badges always come from
+         the same Room flows as the article list. No NavigationView: the menu is data, not a static XML
+         resource, and this keeps every row a plain accessible View. -->
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/drawerPanel"
+        android:layout_width="@dimen/drawer_width"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="?attr/colorSurface"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/drawerHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?attr/colorPrimary"
+                android:paddingStart="@dimen/drawer_header_vertical_padding"
+                android:paddingTop="@dimen/drawer_header_vertical_padding"
+                android:paddingEnd="@dimen/drawer_header_vertical_padding"
+                android:paddingBottom="@dimen/drawer_header_vertical_padding"
+                android:text="@string/app_name"
+                android:textAppearance="@style/TextAppearance.AppCompat.Title"
+                android:textColor="?attr/colorOnPrimary"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/drawerItems"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="@dimen/spacing_small"
+                android:paddingBottom="@dimen/spacing_medium" />
+
+        </LinearLayout>
+
+    </androidx.core.widget.NestedScrollView>
+
+</androidx.drawerlayout.widget.DrawerLayout>
