@@ -12,6 +12,11 @@
         android:title="@string/open_in_browser"
         app:showAsAction="never" />
     <item
+        android:id="@+id/menu_download"
+        android:icon="@android:drawable/ic_menu_save"
+        android:title="@string/download_for_offline"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/menu_mark_read"
         android:title="@string/article_read"
         app:showAsAction="never" />

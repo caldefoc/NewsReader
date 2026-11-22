@@ -23,6 +23,7 @@ import com.newsreader.data.model.ReaderContent
 import com.newsreader.service.RssParser
 import com.newsreader.service.reader.HtmlSanitizer
 import com.newsreader.service.reader.ReadabilityExtractor
+import com.newsreader.work.DownloadScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
@@ -257,6 +258,22 @@ class ArticleDetailActivity : AppCompatActivity() {
             }
             R.id.menu_open_browser -> {
                 openInBrowser()
+                true
+            }
+            R.id.menu_download -> {
+                // The explicit user action Stage 8 is allowed to act on. Sync never reaches this path.
+                lifecycleScope.launch {
+                    val count = DownloadScheduler.enqueueArticle(this@ArticleDetailActivity, articleId)
+                    Toast.makeText(
+                        this@ArticleDetailActivity,
+                        if (count > 0) {
+                            getString(R.string.download_queued, count)
+                        } else {
+                            getString(R.string.download_nothing)
+                        },
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
                 true
             }
             R.id.menu_mark_read -> {

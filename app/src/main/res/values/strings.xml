@@ -15,6 +15,9 @@
     <string name="article_unfavorite">Remove from Favorites</string>
     <string name="share_article">Share Article</string>
     <string name="open_in_browser">Open in Browser</string>
+    <string name="download_for_offline">Download for Offline</string>
+    <string name="download_queued">Queued %1$d item(s) for offline download</string>
+    <string name="download_nothing">Nothing on this article can be downloaded</string>
     <string name="no_articles">No articles available</string>
     <string name="no_feeds">No feeds available. Tap Add Feed to get started.</string>
     <string name="add_feed">Add Feed</string>

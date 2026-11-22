@@ -2,9 +2,11 @@ package com.newsreader
 
 import android.app.Application
 import com.newsreader.data.database.NewsReaderDatabase
+import com.newsreader.data.download.DownloadStore
 import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.data.repository.NewsRepository
 import com.newsreader.service.NotificationService
+import java.io.File
 
 class NewsReaderApplication : Application() {
     val database by lazy { NewsReaderDatabase.getDatabase(this) }
@@ -15,6 +17,17 @@ class NewsReaderApplication : Application() {
             database.articleDao(),
             database,
             database.readerContentDao()
+        )
+    }
+
+    /**
+     * Files the user explicitly asked to keep. `noBackupFilesDir` keeps potentially large media out of
+     * Auto Backup and device transfer; losing it on reinstall is preferable to copying gigabytes.
+     */
+    val downloadStore by lazy {
+        DownloadStore(
+            dao = database.downloadDao(),
+            storageDir = File(noBackupFilesDir, "downloads")
         )
     }
 

@@ -4,27 +4,33 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.newsreader.data.dao.ArticleDao
 import com.newsreader.data.dao.CategoryDao
+import com.newsreader.data.dao.DownloadDao
 import com.newsreader.data.dao.FeedDao
 import com.newsreader.data.dao.ReaderContentDao
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Category
+import com.newsreader.data.model.DownloadConverters
+import com.newsreader.data.model.DownloadItem
 import com.newsreader.data.model.Feed
 import com.newsreader.data.model.ReaderContent
 
 @Database(
-    entities = [Category::class, Feed::class, Article::class, ReaderContent::class],
-    version = 9,
+    entities = [Category::class, Feed::class, Article::class, ReaderContent::class, DownloadItem::class],
+    version = 10,
     exportSchema = true
 )
+@TypeConverters(DownloadConverters::class)
 abstract class NewsReaderDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
     abstract fun feedDao(): FeedDao
     abstract fun articleDao(): ArticleDao
     abstract fun readerContentDao(): ReaderContentDao
+    abstract fun downloadDao(): DownloadDao
     
     companion object {
         val MIGRATION_3_4 = object : Migration(3, 4) {
@@ -114,12 +120,53 @@ abstract class NewsReaderDatabase : RoomDatabase() {
         }
 
         /**
+         * Stage 8.1 stores user-requested offline files. The table is deliberately separate from the feed
+         * data: removing a download must never touch an article's read/favorite state, and routine syncs
+         * never write here. The foreign key cascades so deleting an article also forgets its requests;
+         * the byte total is read from COMPLETE rows only.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `downloads` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `articleId` INTEGER NOT NULL,
+                        `url` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `localPath` TEXT,
+                        `status` TEXT NOT NULL,
+                        `bytes` INTEGER NOT NULL,
+                        `error` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`articleId`) REFERENCES `articles`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_downloads_articleId_url` " +
+                        "ON `downloads` (`articleId`, `url`)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_downloads_articleId` ON `downloads` (`articleId`)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_downloads_status` ON `downloads` (`status`)"
+                )
+            }
+        }
+
+        /**
          * The single list the database builder installs. Tests upgrade a real v5 file through this same
          * array, so a migration that exists but was never registered - which would crash every existing
          * install on upgrade - cannot pass as covered.
          */
         val MIGRATIONS: Array<Migration> = arrayOf(
-            MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
+            MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+            MIGRATION_9_10
         )
 
         @Volatile

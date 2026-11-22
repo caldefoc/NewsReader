@@ -69,7 +69,11 @@ class NewsReaderDatabaseMigration5To6Test {
                 migrated.lastSyncAttemptTime
             )
             assertNull(migrated.lastSyncError)
-            assertEquals("the file must actually be at version 6", 6, userVersion())
+            assertEquals(
+                "the file must actually be at the current schema version after the whole chain runs",
+                CURRENT_DATABASE_VERSION,
+                userVersion()
+            )
 
             // The column is only real if the DAO can write it, which also proves the table was altered
             // in place rather than recreated without the rest of the row.
@@ -215,6 +219,13 @@ class NewsReaderDatabaseMigration5To6Test {
     }
 
     private companion object {
+        /**
+         * The branch's schema version. This test upgrades with the full [NewsReaderDatabase.MIGRATIONS]
+         * chain, so it advances with every later stage; the 5 -> 6 columns are still what the assertions
+         * above exercise, but the file's final `user_version` is the tip version.
+         */
+        const val CURRENT_DATABASE_VERSION = 10
+
         /** Taken from schemas/…/5.json, which is what the shipped v5 build recorded. */
         const val V5_IDENTITY_HASH = "43ccb9d068395270fdf621e55aa09ee1"
     }
