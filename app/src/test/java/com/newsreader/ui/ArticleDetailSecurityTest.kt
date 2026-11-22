@@ -56,6 +56,8 @@ class ArticleDetailSecurityTest {
         coEvery { repository.updateReadStatus(any(), any()) } just Runs
         coEvery { repository.updateContent(any(), any()) } just Runs
         coEvery { repository.updateFavoriteStatus(any(), any()) } just Runs
+        coEvery { repository.getReaderContent(any()) } returns null
+        coEvery { repository.saveReaderContent(any()) } just Runs
         original = field.get(app)
         field.set(app, lazyOf(repository))
     }
@@ -124,15 +126,51 @@ class ArticleDetailSecurityTest {
         coVerify(exactly = 0) { repository.updateContent(any(), any()) }
     }
 
-    @Test fun fetchIsStoredRawButRenderedSanitized() {
+    @Test fun fetchIsStoredSanitizedInReaderStorageAndRendered() {
         article = article.copy(content = "", description = "")
         mockkConstructor(RssParser::class)
-        val fetched = "<p>FETCHED</p><script>BAD</script>"
+        val fetched = "<html><body><h1>Headline</h1><p>FETCHED</p><script>BAD</script></body></html>"
         coEvery { anyConstructed<RssParser>().fetchFullContent(article.link) } returns fetched
         val view = web(launch()); awaitLoad(view)
         assertTrue(shadowOf(view).lastLoadDataWithBaseURL.data.contains("FETCHED"))
         assertFalse(shadowOf(view).lastLoadDataWithBaseURL.data.contains("BAD"))
-        coVerify(exactly = 1) { repository.updateContent(12, fetched) }
+        // Reader text is persisted sanitized in its own store, never as the feed-owned body.
+        coVerify(exactly = 1) {
+            repository.saveReaderContent(match {
+                it.articleId == 12L && it.html.contains("FETCHED") && !it.html.contains("BAD")
+            })
+        }
+        coVerify(exactly = 0) { repository.updateContent(any(), any()) }
+    }
+
+    @Test fun existingReaderContentIsRenderedWithoutRefetching() {
+        article = article.copy(content = "", description = "")
+        coEvery { repository.getReaderContent(12) } returns com.newsreader.data.model.ReaderContent(
+            articleId = 12L,
+            title = "Headline",
+            byline = "Byline",
+            html = "<p>STORED</p>",
+            fetchedAt = 1L
+        )
+        mockkConstructor(RssParser::class)
+        coEvery { anyConstructed<RssParser>().fetchFullContent(any()) } returns "<p>SHOULD NOT FETCH</p>"
+        val view = web(launch()); awaitLoad(view)
+        assertTrue(shadowOf(view).lastLoadDataWithBaseURL.data.contains("STORED"))
+        assertFalse(shadowOf(view).lastLoadDataWithBaseURL.data.contains("SHOULD NOT FETCH"))
+        coVerify(exactly = 0) { repository.saveReaderContent(any()) }
+    }
+
+    @Test fun noBodyShowsExplicitMessageAndOpenOriginalAction() {
+        article = article.copy(content = "", description = "")
+        coEvery { repository.getFeedById(3) } returns Feed(
+            id = 3, name = "Source", url = "https://example.org/rss", retrieveFullText = false
+        )
+        val view = web(launch()); awaitLoad(view)
+        val data = shadowOf(view).lastLoadDataWithBaseURL.data
+        assertTrue(data.contains("No article text is available"))
+        assertTrue(data.contains("Open original page"))
+        assertTrue(data.contains(article.link))
+        coVerify(exactly = 0) { repository.updateContent(any(), any()) }
     }
 
     @Test fun navigationConsumesBothOverloadsAndOnlyLaunchesHttpMainFrames() {
@@ -303,6 +341,7 @@ class ArticleDetailSecurityTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(shadowOf(view).lastLoadDataWithBaseURL)
         coVerify(exactly = 0) { repository.updateContent(any(), any()) }
+        coVerify(exactly = 0) { repository.saveReaderContent(any()) }
     }
 
     @Test fun browserMenuOpensValidatedOriginalLinkAndUpUsesBackDispatcher() {

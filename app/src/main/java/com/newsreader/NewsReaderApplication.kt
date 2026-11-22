@@ -13,7 +13,8 @@ class NewsReaderApplication : Application() {
             database.categoryDao(),
             database.feedDao(),
             database.articleDao(),
-            database
+            database,
+            database.readerContentDao()
         )
     }
 
