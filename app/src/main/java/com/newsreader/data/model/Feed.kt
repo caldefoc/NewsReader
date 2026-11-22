@@ -47,7 +47,17 @@ data class Feed(
     @ColumnInfo(defaultValue = "0")
     val lastSyncAttemptTime: Long = 0,
     /** Concise reason the most recent attempt failed, null while it has never failed since the last success. */
-    val lastSyncError: String? = null
+    val lastSyncError: String? = null,
+    /**
+     * HTTP `ETag` returned by the last successful fetch, sent back as `If-None-Match` so an unchanged
+     * document costs a `304` instead of a full download. Null until a server supplies one.
+     *
+     * Declared after [lastSyncError] so the entity's column order matches the order the 7 -> 8
+     * migration appends them in.
+     */
+    val etag: String? = null,
+    /** HTTP `Last-Modified` from the last successful fetch, sent back as `If-Modified-Since`. */
+    val lastModified: String? = null
 ) {
     /**
      * Returns the display name if set, otherwise falls back to the full name

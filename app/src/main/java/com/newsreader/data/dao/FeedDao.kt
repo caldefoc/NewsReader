@@ -83,6 +83,14 @@ interface FeedDao {
     )
     suspend fun recordSyncFailure(feedId: Long, attemptTime: Long, error: String)
     
+    /**
+     * Persists the HTTP cache validators observed by the last fetch. Deliberately narrow: a `304`
+     * changes no user-visible field, and a feed edit (`Feed.copy`) already carries these values
+     * forward untouched. Null clears a validator the server no longer sends.
+     */
+    @Query("UPDATE feeds SET etag = :etag, lastModified = :lastModified WHERE id = :feedId")
+    suspend fun updateFeedValidators(feedId: Long, etag: String?, lastModified: String?)
+
     @Delete
     suspend fun deleteFeed(feed: Feed)
     

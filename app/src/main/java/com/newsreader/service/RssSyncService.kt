@@ -90,7 +90,24 @@ object RssSyncService {
     ): FeedSyncOutcome = withContext(Dispatchers.IO) {
         val attemptedAt = System.currentTimeMillis()
         try {
+            // Seed the conditional request with what the last successful fetch stored, so an unchanged
+            // document comes back as a body-less 304 instead of being downloaded again.
+            parser.currentValidators = FetchValidators(feed.etag, feed.lastModified)
             val (parsedFeed, articles) = parser.parseFeed(feed.url, feed.id)
+            val fetch = parser.lastFetch
+
+            if (fetch?.notModified == true) {
+                // 304: the document is byte-for-byte the one we already stored. Persist only the
+                // validators (a server may rotate an ETag on 304); no article, timestamp or error field
+                // is written, so the last good state stays exactly as it was.
+                repository.updateFeedValidators(feed.id, fetch.etag, fetch.lastModified)
+                return@withContext FeedSyncOutcome.Synced(
+                    insertedArticleIds = emptyList(),
+                    feedId = feed.id,
+                    displayName = feed.getEffectiveDisplayName(),
+                    isInitialImport = false
+                )
+            }
 
             if (parsedFeed == null) {
                 return@withContext FeedSyncOutcome.Failed(
@@ -114,6 +131,9 @@ object RssSyncService {
                     description = parsedFeed.description,
                     lastUpdateTime = attemptedAt
                 )
+                // Store the validators observed by this 200 so the next request can be conditional.
+                // A legacy/mocked parser that never sets lastFetch must leave the columns untouched.
+                fetch?.let { repository.updateFeedValidators(feed.id, it.etag, it.lastModified) }
                 FeedSyncOutcome.Synced(insertedIds, savedFeed.id, savedFeed.getEffectiveDisplayName(), isInitialImport)
             }
         } catch (cancelled: CancellationException) {

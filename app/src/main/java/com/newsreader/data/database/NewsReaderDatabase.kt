@@ -15,7 +15,7 @@ import com.newsreader.data.model.Feed
 
 @Database(
     entities = [Category::class, Feed::class, Article::class],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class NewsReaderDatabase : RoomDatabase() {
@@ -75,11 +75,24 @@ abstract class NewsReaderDatabase : RoomDatabase() {
         }
 
         /**
+         * Stage 7.2 stores the HTTP cache validators the next conditional request sends. Both columns
+         * are nullable (a server may omit either), so no SQL default is needed and the ALTER succeeds
+         * on a populated table.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE feeds ADD COLUMN etag TEXT")
+                database.execSQL("ALTER TABLE feeds ADD COLUMN lastModified TEXT")
+            }
+        }
+
+        /**
          * The single list the database builder installs. Tests upgrade a real v5 file through this same
          * array, so a migration that exists but was never registered - which would crash every existing
          * install on upgrade - cannot pass as covered.
          */
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+        val MIGRATIONS: Array<Migration> =
+            arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
 
         @Volatile
         private var INSTANCE: NewsReaderDatabase? = null
