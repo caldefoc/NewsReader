@@ -1,0 +1,13 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "External Links Feed",
+  "feed_url": "https://example.com/external.json",
+  "items": [
+    {
+      "id": "ext-1",
+      "external_url": "https://elsewhere.example.org/story",
+      "title": "Only an external destination",
+      "date_published": "2026-09-09T09:09:09Z"
+    }
+  ]
+}

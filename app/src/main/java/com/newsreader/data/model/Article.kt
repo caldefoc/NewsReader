@@ -1,5 +1,6 @@
 package com.newsreader.data.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -36,5 +37,25 @@ data class Article(
     val imageUrl: String = "",
     val isRead: Boolean = false,
     val isFavorite: Boolean = false,
-    val guid: String = ""
+    val guid: String = "",
+    /**
+     * First enclosure/attachment URL advertised by the feed (RSS `<enclosure>`, Atom `<link rel=
+     * "enclosure">`, JSON Feed `attachments`), or YouTube's watch URL when the item only carries a
+     * video id. Never fetched during background sync; Stage 8 downloads it only on explicit request.
+     */
+    val enclosureUrl: String = "",
+    /** MIME type the feed declared for [enclosureUrl], empty when unknown. */
+    val enclosureType: String = "",
+    /**
+     * JSON Feed `external_url`: a destination the publisher marks as NOT the original article page.
+     * Null for every RSS/Atom entry. When set without a real [link] the reader must present it as an
+     * external destination rather than as the article itself.
+     */
+    val externalUrl: String? = null,
+    /**
+     * Media duration in milliseconds when the feed advertised one (`itunes:duration`, `media:content
+     * duration`, JSON Feed `duration_in_seconds`). 0 means "not stated", never "zero seconds".
+     */
+    @ColumnInfo(defaultValue = "0")
+    val mediaDurationMillis: Long = 0
 )

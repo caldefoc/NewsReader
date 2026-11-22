@@ -15,7 +15,7 @@ import com.newsreader.data.model.Feed
 
 @Database(
     entities = [Category::class, Feed::class, Article::class],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class NewsReaderDatabase : RoomDatabase() {
@@ -59,11 +59,27 @@ abstract class NewsReaderDatabase : RoomDatabase() {
         }
 
         /**
+         * Stage 7.1 adds the normalized enclosure/attachment columns to `articles`. Every column is
+         * added with a SQL default so the ALTER succeeds on a table that already holds rows and the
+         * migrated schema matches the entity Room validates against.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE articles ADD COLUMN enclosureUrl TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE articles ADD COLUMN enclosureType TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE articles ADD COLUMN externalUrl TEXT")
+                database.execSQL(
+                    "ALTER TABLE articles ADD COLUMN mediaDurationMillis INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
+        /**
          * The single list the database builder installs. Tests upgrade a real v5 file through this same
          * array, so a migration that exists but was never registered - which would crash every existing
          * install on upgrade - cannot pass as covered.
          */
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 
         @Volatile
         private var INSTANCE: NewsReaderDatabase? = null

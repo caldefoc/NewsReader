@@ -1,0 +1,13 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Retired Feed",
+  "feed_url": "https://example.com/retired.json",
+  "expired": true,
+  "items": [
+    {
+      "id": "old-1",
+      "url": "https://example.com/old-1",
+      "title": "An old entry that must not be ingested"
+    }
+  ]
+}

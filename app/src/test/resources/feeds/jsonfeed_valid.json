@@ -1,0 +1,29 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Example JSON Feed",
+  "home_page_url": "https://example.com/",
+  "feed_url": "https://example.com/feed.json",
+  "description": "A well-formed JSON Feed used by the parser tests.",
+  "authors": [
+    { "name": "Ada Lovelace", "url": "https://example.com/ada" }
+  ],
+  "items": [
+    {
+      "id": "https://example.com/articles/1",
+      "url": "https://example.com/articles/1",
+      "title": "First <b>modern</b> entry",
+      "content_html": "<p>Hello from JSON Feed.</p>",
+      "summary": "A short summary.",
+      "image": "/img/one.png",
+      "date_published": "2026-11-01T10:00:00Z",
+      "authors": [{ "name": "Grace Hopper" }]
+    },
+    {
+      "id": "second-entry",
+      "url": "https://example.com/articles/2",
+      "title": "Second entry",
+      "content_text": "Plain text content.",
+      "date_published": "2026-11-02T11:30:00+00:00"
+    }
+  ]
+}
