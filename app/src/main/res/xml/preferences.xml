@@ -85,13 +85,26 @@
             app:title="Keep Favorites"
             app:summary="Never delete favorited articles"
             app:defaultValue="true" />
-        
+
+        <!-- Stage 8: a real statistic over completed DownloadStore rows, and the only removal path. -->
+        <Preference
+            app:key="downloads_usage"
+            app:title="@string/downloads_usage_title"
+            app:summary="Calculating…"
+            app:selectable="false" />
+
+        <Preference
+            app:key="remove_downloads"
+            app:title="@string/remove_downloads"
+            app:summary="@string/remove_downloads_summary" />
+
+        <!-- Visible again now that Glide's disk cache honours the value at start-up; the summary says
+             the new limit applies after a restart because a live disk cache cannot be resized. -->
         <EditTextPreference
             app:key="image_cache_size"
             app:title="Image Cache Size (MB)"
-            app:summary="Maximum size for image cache"
-            app:defaultValue="100"
-            app:isPreferenceVisible="false" />
+            app:summary="Maximum size for the on-device image cache"
+            app:defaultValue="100" />
         
         <Preference
             app:key="clean_cache"

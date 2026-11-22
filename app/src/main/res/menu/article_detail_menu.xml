@@ -17,6 +17,11 @@
         android:title="@string/download_for_offline"
         app:showAsAction="never" />
     <item
+        android:id="@+id/menu_play_download"
+        android:icon="@android:drawable/ic_media_play"
+        android:title="@string/play_downloaded_media"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/menu_mark_read"
         android:title="@string/article_read"
         app:showAsAction="never" />

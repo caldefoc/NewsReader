@@ -34,6 +34,18 @@ class SettingsRepository(private val prefs: SharedPreferences) {
     val keepFavorites: Boolean
         get() = prefs.getBoolean(KEY_KEEP_FAVORITES, true)
 
+    /**
+     * Upper bound for the app-owned image cache, in megabytes. Read once when Glide starts, so a change
+     * applies on the next process start; the Settings summary says so rather than implying live resize.
+     */
+    val imageCacheSizeMb: Int
+        get() = (prefs.getString(KEY_IMAGE_CACHE_SIZE, DEFAULT_IMAGE_CACHE_SIZE_TEXT)
+            ?: DEFAULT_IMAGE_CACHE_SIZE_TEXT)
+            .trim()
+            .toIntOrNull()
+            ?.coerceIn(MIN_IMAGE_CACHE_MB, MAX_IMAGE_CACHE_MB)
+            ?: DEFAULT_IMAGE_CACHE_MB
+
     val scheduledHour: Int
         get() = prefs.getInt(KEY_SCHEDULED_HOUR, 0)
 
@@ -81,6 +93,7 @@ class SettingsRepository(private val prefs: SharedPreferences) {
         private const val KEY_CACHE_KEEP_DAYS = "cache_keep_days"
         private const val KEY_AUTO_CLEANUP_DAYS = "auto_cleanup_days"
         private const val KEY_KEEP_FAVORITES = "keep_favorites"
+        private const val KEY_IMAGE_CACHE_SIZE = "image_cache_size"
 
         private const val DEFAULT_INTERVAL_TEXT = "3600000"
         private const val DEFAULT_INTERVAL_MILLIS = 3_600_000L
@@ -88,6 +101,13 @@ class SettingsRepository(private val prefs: SharedPreferences) {
         private const val DEFAULT_CACHE_KEEP_DAYS_TEXT = "7"
         private const val DEFAULT_AUTO_CLEANUP_DAYS_TEXT = "never"
         private const val NEVER = "never"
+
+        /** Bounds chosen so a typo cannot disable the cache or reserve the whole device. */
+        const val MIN_IMAGE_CACHE_MB = 10
+        const val MAX_IMAGE_CACHE_MB = 1_000
+
+        private const val DEFAULT_IMAGE_CACHE_SIZE_TEXT = "100"
+        private const val DEFAULT_IMAGE_CACHE_MB = 100
 
         private const val KEY_LEGACY_MIGRATED = "legacy_settings_migrated"
         private const val KEY_WORK_RECONCILED_V2 = "work_reconciled_v2"

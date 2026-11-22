@@ -54,7 +54,18 @@
             android:name=".ui.ManageCategoriesActivity"
             android:parentActivityName=".ui.SettingsActivity"
             android:exported="false" />
-        
+
+        <!-- Exposes only filesDir/downloads to the media player the user picks, for one granted read
+             URI. The directory is not backed up (see the include-only backup rules). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         
         <receiver
             android:name=".receiver.BootReceiver"

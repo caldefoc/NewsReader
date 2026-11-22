@@ -9,23 +9,32 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.*
 import androidx.preference.PreferenceManager
+import androidx.work.WorkManager
+import com.bumptech.glide.Glide
 import com.newsreader.NewsReaderApplication
+import com.newsreader.NewsReaderGlideModule
 import com.newsreader.R
 import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.work.CleanupWorker
+import com.newsreader.work.DownloadWorker
 import com.newsreader.work.SyncScheduler
 import com.newsreader.service.NotificationService
 import com.newsreader.service.OpmlManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -65,6 +74,7 @@ class SettingsFragment : PreferenceFragmentCompat(),
         super.onResume()
         preferenceScreen.sharedPreferences?.registerOnSharedPreferenceChangeListener(this)
         refreshNotificationState()
+        updateDownloadUsage()
     }
 
     private fun setupPreferences() {
@@ -167,6 +177,38 @@ class SettingsFragment : PreferenceFragmentCompat(),
         // Clean cache
         findPreference<Preference>("clean_cache")?.setOnPreferenceClickListener {
             cleanCache()
+            true
+        }
+
+        // Stage 8: the size bound now configures Glide's LRU disk cache at start-up.
+        findPreference<EditTextPreference>("image_cache_size")?.let { pref ->
+            pref.summaryProvider = Preference.SummaryProvider<EditTextPreference> {
+                getString(
+                    R.string.image_cache_restart,
+                    SettingsRepository(requireContext()).imageCacheSizeMb
+                )
+            }
+            pref.setOnPreferenceChangeListener { _, newValue ->
+                val megabytes = (newValue as? String)?.trim()?.toIntOrNull()
+                val valid = megabytes != null &&
+                    megabytes in SettingsRepository.MIN_IMAGE_CACHE_MB..SettingsRepository.MAX_IMAGE_CACHE_MB
+                if (!valid) {
+                    Toast.makeText(
+                        requireContext(),
+                        getString(
+                            R.string.image_cache_invalid,
+                            SettingsRepository.MIN_IMAGE_CACHE_MB,
+                            SettingsRepository.MAX_IMAGE_CACHE_MB
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                valid
+            }
+        }
+
+        findPreference<Preference>("remove_downloads")?.setOnPreferenceClickListener {
+            confirmRemoveDownloads()
             true
         }
         
@@ -294,7 +336,83 @@ class SettingsFragment : PreferenceFragmentCompat(),
         }
     }
 
+    /** Shows the completed-download total the DownloadStore can account for, not a guess from files. */
+    private fun updateDownloadUsage() {
+        val ctx = context ?: return
+        val app = ctx.applicationContext as? NewsReaderApplication ?: return
+        val preference = findPreference<Preference>("downloads_usage") ?: return
+        lifecycleScope.launch {
+            try {
+                val used = app.downloadStore.currentUsageBytes()
+                preference.summary = getString(
+                    R.string.downloads_usage_summary,
+                    Formatter.formatShortFileSize(ctx, used)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                preference.summary = "Unavailable"
+            }
+        }
+    }
+
+    private fun confirmRemoveDownloads() {
+        val ctx = requireContext()
+        AlertDialog.Builder(ctx)
+            .setTitle(R.string.remove_downloads_confirm_title)
+            .setMessage(R.string.remove_downloads_confirm_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.remove_downloads) { _, _ -> performRemoveDownloads() }
+            .show()
+    }
+
+    /**
+     * Deletes only what Stage 8 owns: queued work, downloaded media, DownloadStore rows, and Glide's disk
+     * and memory caches. Article rows, read/unread flags and favorites are deliberately not touched.
+     */
+    private fun performRemoveDownloads() {
+        val ctx = context ?: return
+        val app = ctx.applicationContext as? NewsReaderApplication ?: return
+        lifecycleScope.launch {
+            try {
+                // Cancel first: a running fetch must not recreate a file after its row was deleted.
+                WorkManager.getInstance(ctx.applicationContext)
+                    .cancelAllWorkByTag(DownloadWorker.DOWNLOAD_WORK_TAG)
+                val removed = app.downloadStore.removeAll()
+                withContext(Dispatchers.IO) {
+                    Glide.get(ctx.applicationContext).clearDiskCache()
+                    deleteCacheDirectory(File(ctx.cacheDir, NewsReaderGlideModule.IMAGE_CACHE_DIRECTORY))
+                    // Also drop any orphaned file the row sweep could not name, so "remove" really empties
+                    // the directory rather than leaving stale media behind.
+                    deleteCacheDirectory(app.downloadStore.storageDirectory)
+                }
+                // clearMemory must run on the main thread; withContext has returned by now.
+                Glide.get(ctx.applicationContext).clearMemory()
+                Toast.makeText(
+                    ctx,
+                    getString(R.string.remove_downloads_done, removed),
+                    Toast.LENGTH_SHORT
+                ).show()
+                updateDownloadUsage()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsFragment", "Remove downloads failed", e)
+                Toast.makeText(ctx, "Failed to remove downloads", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun deleteCacheDirectory(directory: File) {
+        directory.listFiles()?.forEach { child -> child.deleteRecursively() }
+    }
+
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        if (key == "image_cache_size") {
+            // The stored value, not the dialog text, is what the next process will read.
+            findPreference<Preference>("image_cache_size")?.notifyChanged()
+            return
+        }
         // The switches on this screen are the schedule's input. Without this the interval a user picks
         // would only take effect at the next reboot, because nothing else re-reads it.
         if (key !in SCHEDULING_KEYS) return

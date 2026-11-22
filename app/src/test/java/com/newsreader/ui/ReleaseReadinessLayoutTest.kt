@@ -19,7 +19,6 @@ import com.newsreader.R
 import com.newsreader.data.model.Article
 import com.newsreader.ui.adapter.ArticleAdapter
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -53,10 +52,10 @@ class ReleaseReadinessLayoutTest {
     }
 
     @Test
-    fun aboutDoesNotAdvertiseOfflineReading() {
+    fun aboutAdvertisesOfflineReadingNowThatItWorks() {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                assertFalse(
+                assertTrue(
                     activity.findViewById<TextView>(R.id.aboutText).text.contains(
                         "Offline reading",
                         ignoreCase = true
@@ -93,16 +92,37 @@ class ReleaseReadinessLayoutTest {
     }
 
     /**
-     * The image cache bound has no consumer until Stage 8's loader exists, so offering it would be the
-     * false claim this test class exists to prevent.
+     * The image cache bound stayed hidden while nothing consumed it. `NewsReaderGlideModule` now
+     * reads it and configures a size-capped disk cache, so the setting must be reachable again.
      */
     @Test
-    fun imageCacheSizeStaysHiddenUntilTheLoaderHonoursIt() {
+    fun imageCacheSizeIsVisibleNowThatTheLoaderHonoursIt() {
         ActivityScenario.launch(SettingsActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val fragment = activity.supportFragmentManager
                     .findFragmentById(R.id.settingsContainer) as SettingsFragment
-                assertPreferenceHidden(fragment, "image_cache_size")
+                val preference = fragment.findPreference<Preference>("image_cache_size")
+                assertNotNull(preference)
+                assertTrue(
+                    "NewsReaderGlideModule reads image_cache_size, so it must be reachable",
+                    preference!!.isVisible
+                )
+            }
+        }
+    }
+
+    @Test
+    fun downloadStorageControlsAreVisible() {
+        ActivityScenario.launch(SettingsActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val fragment = activity.supportFragmentManager
+                    .findFragmentById(R.id.settingsContainer) as SettingsFragment
+                val usage = fragment.findPreference<Preference>("downloads_usage")
+                val remove = fragment.findPreference<Preference>("remove_downloads")
+                assertNotNull(usage)
+                assertNotNull(remove)
+                assertTrue("downloads_usage reports a real statistic", usage!!.isVisible)
+                assertTrue("remove_downloads clears what Stage 8 owns", remove!!.isVisible)
             }
         }
     }
@@ -193,12 +213,6 @@ class ReleaseReadinessLayoutTest {
 
     private fun appBar(activity: AppCompatActivity): AppBarLayout =
         activity.findViewById<Toolbar>(R.id.toolbar).parent as AppBarLayout
-
-    private fun assertPreferenceHidden(fragment: SettingsFragment, key: String) {
-        val preference = fragment.findPreference<Preference>(key)
-        assertNotNull(preference)
-        assertFalse(preference!!.isVisible)
-    }
 
     private fun ViewGroup.children(): Sequence<View> = sequence {
         for (index in 0 until childCount) yield(getChildAt(index))

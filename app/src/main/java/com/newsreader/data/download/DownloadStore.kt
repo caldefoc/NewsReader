@@ -99,6 +99,10 @@ class DownloadStore(
 
     suspend fun nextPending(articleId: Long): DownloadItem? = dao.nextPending(articleId)
 
+    /** Completed files for one article, used by the reader to offer local playback. */
+    suspend fun completedForArticle(articleId: Long): List<DownloadItem> =
+        dao.completedForArticle(articleId)
+
     /**
      * Claims one pending item and returns the byte ceiling its fetch may use: the per-file limit capped
      * by what is left of the total quota. When no space is left the row is failed immediately with a

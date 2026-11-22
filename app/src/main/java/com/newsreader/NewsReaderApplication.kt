@@ -21,13 +21,14 @@ class NewsReaderApplication : Application() {
     }
 
     /**
-     * Files the user explicitly asked to keep. `noBackupFilesDir` keeps potentially large media out of
-     * Auto Backup and device transfer; losing it on reinstall is preferable to copying gigabytes.
+     * Files the user explicitly asked to keep. They live under `filesDir/downloads`, which the
+     * include-only backup rules deliberately omit, and the FileProvider declared in the manifest exposes
+     * exactly that directory so a downloaded episode can be handed to a media player.
      */
     val downloadStore by lazy {
         DownloadStore(
             dao = database.downloadDao(),
-            storageDir = File(noBackupFilesDir, "downloads")
+            storageDir = File(filesDir, "downloads")
         )
     }
 
