@@ -30,10 +30,10 @@ object NotificationService {
             if (notificationManager.getNotificationChannel(CHANNEL_ID) != null) return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "News Reader",
+                context.getString(R.string.app_name),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Notifications for new articles"
+                description = context.getString(R.string.notification_channel_description)
             }
             notificationManager.createNotificationChannel(channel)
         }
@@ -75,12 +75,24 @@ object NotificationService {
         val pendingIntent = PendingIntent.getActivity(
             context, id, intent, PendingIntent.FLAG_IMMUTABLE
         )
-        val message = "$count new article(s)"
+        val message = context.resources.getQuantityString(
+            R.plurals.notification_new_articles,
+            count,
+            count
+        )
         val style = NotificationCompat.InboxStyle().setSummaryText(message)
-        eligible.forEach { style.addLine("${it.displayName}: ${it.insertedArticleIds.size}") }
+        eligible.forEach {
+            style.addLine(
+                context.getString(
+                    R.string.notification_feed_line,
+                    it.displayName,
+                    it.insertedArticleIds.size
+                )
+            )
+        }
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("New Articles")
+            .setContentTitle(context.getString(R.string.notification_title_new_articles))
             .setContentText(message)
             .setStyle(style)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

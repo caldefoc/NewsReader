@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material 3 dark colour roles. Same names as values/colors.xml so the one theme adapts. -->
+    <color name="color_primary">#FF81C784</color>
+    <color name="color_on_primary">#FF00390A</color>
+    <color name="color_primary_container">#FF2E7D32</color>
+    <color name="color_on_primary_container">#FFC8E6C9</color>
+    <color name="color_primary_dark">#FF388E3C</color>
+    <color name="color_secondary">#FF80CBC4</color>
+    <color name="color_on_secondary">#FF003731</color>
+    <color name="color_secondary_container">#FF00504A</color>
+    <color name="color_on_secondary_container">#FFB2DFDB</color>
+    <color name="color_secondary_dark">#FF018786</color>
+    <color name="color_surface">#FF1E1E1E</color>
+    <color name="color_on_surface">#FFFFFFFF</color>
+    <color name="color_surface_variant">#FF49454F</color>
+    <color name="color_on_surface_variant">#FFCAC4D0</color>
+    <color name="color_outline">#FF938F99</color>
+    <color name="color_background">#FF121212</color>
+    <color name="color_on_background">#FFFFFFFF</color>
+    <color name="color_error">#FFF2B8B5</color>
+    <color name="color_on_error">#FF601410</color>
+
+    <color name="preference_header_background">#FF2D2D2D</color>
+    <color name="preference_header_divider">#FF444444</color>
+
+    <color name="image_placeholder_background">#FF2D2D2D</color>
+    <color name="image_placeholder_foreground">#FF5A5A5A</color>
+</resources>

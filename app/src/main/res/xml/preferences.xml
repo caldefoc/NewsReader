@@ -1,151 +1,151 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
-    
-    <PreferenceCategory 
-        app:title="DISPLAY"
-        app:layout="@layout/preference_category_header">
+
+    <PreferenceCategory
+        app:layout="@layout/preference_category_header"
+        app:title="@string/pref_category_display">
         <SwitchPreferenceCompat
+            app:defaultValue="false"
             app:key="dark_mode"
-            app:title="Dark Mode"
-            app:summary="Enable dark theme"
-            app:defaultValue="false" />
+            app:summary="@string/pref_dark_mode_summary"
+            app:title="@string/pref_dark_mode_title" />
     </PreferenceCategory>
-    
-    <PreferenceCategory 
-        app:title="UPDATES"
-        app:layout="@layout/preference_category_header">
+
+    <PreferenceCategory
+        app:layout="@layout/preference_category_header"
+        app:title="@string/pref_category_updates">
         <ListPreference
-            app:key="update_interval"
-            app:title="Update Interval"
+            app:defaultValue="3600000"
             app:entries="@array/update_intervals"
             app:entryValues="@array/update_interval_values"
-            app:defaultValue="3600000" />
-        
+            app:key="update_interval"
+            app:title="@string/pref_update_interval_title" />
+
         <SwitchPreferenceCompat
+            app:defaultValue="true"
             app:key="update_on_start"
-            app:title="Update on Start"
-            app:summary="Check for updates when app starts"
-            app:defaultValue="true" />
-        
+            app:summary="@string/pref_update_on_start_summary"
+            app:title="@string/pref_update_on_start_title" />
+
         <SwitchPreferenceCompat
+            app:defaultValue="true"
             app:key="auto_update"
-            app:title="Auto Update"
-            app:summary="Automatically check for updates"
-            app:defaultValue="true" />
-        
+            app:summary="@string/pref_auto_update_summary"
+            app:title="@string/pref_auto_update_title" />
+
         <Preference
             app:key="scheduled_update_time"
-            app:title="Scheduled Update Time"
-            app:summary="Set time for scheduled updates" />
-        
+            app:summary="@string/pref_scheduled_update_summary"
+            app:title="@string/pref_scheduled_update_title" />
+
         <SwitchPreferenceCompat
+            app:defaultValue="false"
             app:key="wifi_only"
-            app:title="WiFi Only"
-            app:summary="Only update when connected to WiFi"
-            app:defaultValue="false" />
+            app:summary="@string/pref_wifi_only_summary"
+            app:title="@string/pref_wifi_only_title" />
     </PreferenceCategory>
-    
-    <PreferenceCategory 
-        app:title="NOTIFICATIONS"
-        app:layout="@layout/preference_category_header">
+
+    <PreferenceCategory
+        app:layout="@layout/preference_category_header"
+        app:title="@string/pref_category_notifications">
         <SwitchPreferenceCompat
+            app:defaultValue="true"
             app:key="notifications_enabled"
-            app:title="Enable Notifications"
-            app:summary="Show notifications for new articles"
-            app:defaultValue="true" />
-        
+            app:summary="@string/pref_notifications_summary"
+            app:title="@string/pref_notifications_title" />
+
         <Preference
             app:key="notification_settings"
-            app:title="Android Notification Settings"
-            app:summary="Manage notification permission, sound, and vibration in Android settings" />
+            app:summary="@string/pref_android_notification_summary"
+            app:title="@string/pref_android_notification_title" />
     </PreferenceCategory>
-    
-    <PreferenceCategory 
-        app:title="CACHE"
-        app:layout="@layout/preference_category_header">
+
+    <PreferenceCategory
+        app:layout="@layout/preference_category_header"
+        app:title="@string/pref_category_cache">
         <ListPreference
-            app:key="cache_keep_days"
-            app:title="Keep Read Items"
+            app:defaultValue="7"
             app:entries="@array/cache_keep_options"
             app:entryValues="@array/cache_keep_values"
-            app:defaultValue="7" />
-        
+            app:key="cache_keep_days"
+            app:title="@string/pref_keep_read_title" />
+
         <!-- Visible again now that the value drives a real daily CleanupWorker; it was hidden while the
              preference was inert, so it would have promised a schedule nothing honoured. -->
         <ListPreference
-            app:key="auto_cleanup_days"
-            app:title="Auto Cleanup"
-            app:summary="Automatically remove read articles older than"
+            app:defaultValue="never"
             app:entries="@array/cache_keep_options"
             app:entryValues="@array/cache_keep_values"
-            app:defaultValue="never" />
-        
+            app:key="auto_cleanup_days"
+            app:summary="@string/pref_auto_cleanup_summary"
+            app:title="@string/pref_auto_cleanup_title" />
+
         <SwitchPreferenceCompat
+            app:defaultValue="true"
             app:key="keep_favorites"
-            app:title="Keep Favorites"
-            app:summary="Never delete favorited articles"
-            app:defaultValue="true" />
+            app:summary="@string/pref_keep_favorites_summary"
+            app:title="@string/pref_keep_favorites_title" />
 
         <!-- Stage 8: a real statistic over completed DownloadStore rows, and the only removal path. -->
         <Preference
             app:key="downloads_usage"
-            app:title="@string/downloads_usage_title"
-            app:summary="Calculating…"
-            app:selectable="false" />
+            app:selectable="false"
+            app:summary="@string/pref_downloads_calculating"
+            app:title="@string/downloads_usage_title" />
 
         <Preference
             app:key="remove_downloads"
-            app:title="@string/remove_downloads"
-            app:summary="@string/remove_downloads_summary" />
+            app:summary="@string/remove_downloads_summary"
+            app:title="@string/remove_downloads" />
 
         <!-- Visible again now that Glide's disk cache honours the value at start-up; the summary says
              the new limit applies after a restart because a live disk cache cannot be resized. -->
         <EditTextPreference
+            app:defaultValue="100"
             app:key="image_cache_size"
-            app:title="Image Cache Size (MB)"
-            app:summary="Maximum size for the on-device image cache"
-            app:defaultValue="100" />
-        
+            app:summary="@string/pref_image_cache_summary"
+            app:title="@string/pref_image_cache_title" />
+
         <Preference
             app:key="clean_cache"
-            app:title="Clean Cache Now"
-            app:summary="Manually clean up read articles" />
+            app:summary="@string/pref_clean_cache_summary"
+            app:title="@string/pref_clean_cache_title" />
     </PreferenceCategory>
-    
-    <PreferenceCategory 
-        app:title="FEEDS" 
+
+    <PreferenceCategory
         app:key="feeds_category"
-        app:layout="@layout/preference_category_header">
+        app:layout="@layout/preference_category_header"
+        app:title="@string/pref_category_feeds">
         <Preference
+            app:icon="@android:drawable/ic_menu_view"
             app:key="manage_feeds"
-            app:title="Manage Feeds"
-            app:summary="Add, edit, or remove RSS feeds"
-            app:icon="@android:drawable/ic_menu_view" />
+            app:summary="@string/pref_manage_feeds_summary"
+            app:title="@string/pref_manage_feeds_title" />
     </PreferenceCategory>
-    
-    <PreferenceCategory 
-        app:title="CATEGORIES" 
+
+    <PreferenceCategory
         app:key="categories_category"
-        app:layout="@layout/preference_category_header">
+        app:layout="@layout/preference_category_header"
+        app:title="@string/pref_category_categories">
         <Preference
+            app:icon="@android:drawable/ic_menu_sort_by_size"
             app:key="manage_categories"
-            app:title="Manage Categories"
-            app:summary="Add, edit, or remove categories"
-            app:icon="@android:drawable/ic_menu_sort_by_size" />
+            app:summary="@string/pref_manage_categories_summary"
+            app:title="@string/pref_manage_categories_title" />
     </PreferenceCategory>
-    
-    <PreferenceCategory 
-        app:title="IMPORT/EXPORT"
-        app:layout="@layout/preference_category_header">
+
+    <PreferenceCategory
+        app:layout="@layout/preference_category_header"
+        app:title="@string/pref_category_import_export">
         <Preference
             app:key="import_opml"
-            app:title="Import OPML"
-            app:summary="Import feeds from OPML file" />
-        
+            app:summary="@string/pref_import_opml_summary"
+            app:title="@string/pref_import_opml_title" />
+
         <Preference
             app:key="export_opml"
-            app:title="Export OPML"
-            app:summary="Export feeds to OPML file" />
+            app:summary="@string/pref_export_opml_summary"
+            app:title="@string/pref_export_opml_title" />
     </PreferenceCategory>
-    
+
 </PreferenceScreen>

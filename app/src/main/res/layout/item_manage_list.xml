@@ -2,27 +2,30 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="16dp"
     android:background="?attr/selectableItemBackground"
     android:clickable="true"
-    android:focusable="true">
+    android:focusable="true"
+    android:minHeight="@dimen/touch_target_min"
+    android:orientation="vertical"
+    android:padding="@dimen/spacing_medium">
 
     <TextView
         android:id="@+id/itemTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textSize="16sp"
-        android:textStyle="bold"
-        android:textColor="?android:attr/textColorPrimary" />
+        android:importantForAccessibility="no"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textSize="@dimen/text_size_body"
+        android:textStyle="bold" />
 
     <TextView
         android:id="@+id/itemSubtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textSize="13sp"
+        android:layout_marginTop="@dimen/spacing_xxs"
+        android:importantForAccessibility="no"
         android:textColor="?android:attr/textColorSecondary"
-        android:layout_marginTop="2dp"
+        android:textSize="@dimen/text_size_caption"
         android:visibility="gone" />
 
     <!-- Separate from the subtitle because the two answer different questions: the subtitle is what the
@@ -31,9 +34,10 @@
         android:id="@+id/itemStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textSize="13sp"
+        android:layout_marginTop="@dimen/spacing_xxs"
+        android:importantForAccessibility="no"
         android:textColor="?android:attr/textColorSecondary"
-        android:layout_marginTop="2dp"
+        android:textSize="@dimen/text_size_caption"
         android:visibility="gone" />
 
 </LinearLayout>

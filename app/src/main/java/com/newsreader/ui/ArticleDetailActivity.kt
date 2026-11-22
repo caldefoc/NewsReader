@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.text.TextUtils
 import android.util.Base64
 import android.view.Menu
 import android.view.MenuItem
@@ -17,7 +18,9 @@ import android.webkit.WebViewClient
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -187,7 +190,9 @@ class ArticleDetailActivity : AppCompatActivity() {
         articleTitle = article.title
         articleLink = article.link
         isFavorite = article.isFavorite
-        findViewById<TextView>(R.id.articleTitle).text = article.title
+        val titleView = findViewById<TextView>(R.id.articleTitle)
+        titleView.text = article.title
+        ViewCompat.setAccessibilityHeading(titleView, true)
         invalidateOptionsMenu()
 
         lifecycleScope.launch {
@@ -295,18 +300,18 @@ class ArticleDetailActivity : AppCompatActivity() {
     }
 
     private fun wrapHtml(content: String): String {
-        // Check if dark mode is enabled
-        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
-        val darkMode = prefs.getBoolean("dark_mode", false)
-        
-        val backgroundColor = if (darkMode) "#121212" else "#FFFFFF"
-        val textColor = if (darkMode) "#FFFFFF" else "#000000"
-        val linkColor = if (darkMode) "#BB86FC" else "#6200EE"
+        // The WebView is rendered from the same day/night color roles as the native chrome, so a
+        // reader article can never disagree with the app around it.
+        val backgroundColor = cssColor(R.color.color_background)
+        val textColor = cssColor(R.color.color_on_background)
+        val linkColor = cssColor(R.color.color_primary)
         // Offline images are replaced by an interception-time placeholder. Reserving a visible box
         // keeps the layout stable and makes the missing picture obvious instead of silently blank.
         val imageStyle = if (offline) {
+            val placeholderBackground = cssColor(R.color.image_placeholder_background)
+            val placeholderBorder = cssColor(R.color.image_placeholder_foreground)
             "img { max-width: 100%; height: auto; min-width: 100%; min-height: 120px; " +
-                "background-color: #E0E0E0; border: 1px solid #BDBDBD; }"
+                "background-color: $placeholderBackground; border: 1px solid $placeholderBorder; }"
         } else {
             "img { max-width: 100%; height: auto; }"
         }
@@ -335,11 +340,21 @@ class ArticleDetailActivity : AppCompatActivity() {
         """.trimIndent()
     }
 
-    private fun formatDate(timestamp: Long): String {
-        if (timestamp == 0L) return "Undated"
+    /** CSS accepts `#RRGGBB`, not Android's packed `#AARRGGBB`, so the alpha byte is dropped. */
+    private fun cssColor(resId: Int): String =
+        String.format(
+            java.util.Locale.US,
+            "#%06X",
+            ContextCompat.getColor(this, resId) and 0x00FFFFFF
+        )
 
-        val date = java.util.Date(timestamp)
-        return java.text.SimpleDateFormat("MMM dd, yyyy 'at' HH:mm", java.util.Locale.getDefault()).format(date)
+    private fun formatDate(timestamp: Long): String {
+        if (timestamp <= 0L) return getString(R.string.date_undated)
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(
+            java.util.Locale.getDefault(),
+            "MMMdyyyyHm"
+        )
+        return android.text.format.DateFormat.format(pattern, java.util.Date(timestamp)).toString()
     }
 
     /**
@@ -350,20 +365,27 @@ class ArticleDetailActivity : AppCompatActivity() {
     private fun noArticleTextBody(link: String): String {
         val safeLink = HtmlSanitizer.validatedArticleUrl(link)
         val openAction = if (safeLink != null) {
-            "<p><a href=\"$safeLink\">Open original page</a></p>"
+            val label = TextUtils.htmlEncode(getString(R.string.article_open_original))
+            "<p><a href=\"$safeLink\">$label</a></p>"
         } else {
             ""
         }
-        return "<p>No article text is available for this article.</p>$openAction"
+        val message = TextUtils.htmlEncode(getString(R.string.article_no_text))
+        return "<p>$message</p>$openAction"
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.article_detail_menu, menu)
-        // Update favorite icon based on current state
-        menu.findItem(R.id.menu_favorite)?.setIcon(
-            if (isFavorite) android.R.drawable.btn_star_big_on
-            else android.R.drawable.btn_star_big_off
-        )
+        // Update favorite icon and label based on current state
+        menu.findItem(R.id.menu_favorite)?.apply {
+            setIcon(
+                if (isFavorite) android.R.drawable.btn_star_big_on
+                else android.R.drawable.btn_star_big_off
+            )
+            title = getString(
+                if (isFavorite) R.string.article_unfavorite else R.string.article_favorite
+            )
+        }
         menu.findItem(R.id.menu_play_download)?.isVisible = downloadedMedia != null
         return true
     }
@@ -389,7 +411,7 @@ class ArticleDetailActivity : AppCompatActivity() {
                     Toast.makeText(
                         this@ArticleDetailActivity,
                         if (count > 0) {
-                            getString(R.string.download_queued, count)
+                            resources.getQuantityString(R.plurals.download_queued, count, count)
                         } else {
                             getString(R.string.download_nothing)
                         },
@@ -422,7 +444,11 @@ class ArticleDetailActivity : AppCompatActivity() {
                     invalidateOptionsMenu() // Update star icon
 
                     // Show toast feedback
-                    val message = if (newStatus) "Added to favorites" else "Removed from favorites"
+                    val message = if (newStatus) {
+                        R.string.article_added_favorites
+                    } else {
+                        R.string.article_removed_favorites
+                    }
                     Toast.makeText(this@ArticleDetailActivity, message, Toast.LENGTH_SHORT).show()
                 }
                 true
@@ -469,13 +495,13 @@ class ArticleDetailActivity : AppCompatActivity() {
         if (readerDestroyed || isFinishing) return
         val safeUrl = HtmlSanitizer.validatedArticleUrl(url)
         if (safeUrl == null) {
-            Toast.makeText(this, "This link cannot be opened safely.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.article_link_unsafe, Toast.LENGTH_SHORT).show()
             return
         }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "No browser is available to open this link.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.article_no_browser, Toast.LENGTH_LONG).show()
         }
     }
 

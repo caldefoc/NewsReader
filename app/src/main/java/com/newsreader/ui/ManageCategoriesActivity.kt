@@ -44,15 +44,18 @@ class ManageCategoriesActivity : AppCompatActivity() {
         val toolbar = findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = "Manage Categories"
+        supportActionBar?.title = getString(R.string.manage_categories_title)
 
         val recyclerView = findViewById<RecyclerView>(R.id.listRecyclerView)
         recyclerView.layoutManager = LinearLayoutManager(this)
         adapter = CategoryListAdapter()
         recyclerView.adapter = adapter
 
-        findViewById<FloatingActionButton>(R.id.fabAdd).setOnClickListener {
-            AddCategoryDialog().show(supportFragmentManager, "add_category")
+        findViewById<FloatingActionButton>(R.id.fabAdd).apply {
+            contentDescription = getString(R.string.add_category)
+            setOnClickListener {
+                AddCategoryDialog().show(supportFragmentManager, "add_category")
+            }
         }
 
         registerDialogResultListeners()
@@ -63,16 +66,16 @@ class ManageCategoriesActivity : AppCompatActivity() {
         supportFragmentManager.setFragmentResultListener(AddCategoryDialog.REQUEST_KEY, this) { _, result ->
             val categoryId = result.getLong(AddCategoryDialog.EXTRA_CATEGORY_ID, NO_ID)
             if (categoryId != NO_ID) {
-                Toast.makeText(this, "Category added", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.category_added, Toast.LENGTH_SHORT).show()
             }
         }
         supportFragmentManager.setFragmentResultListener(EditCategoryDialog.REQUEST_KEY, this) { _, result ->
             val categoryId = result.getLong(EditCategoryDialog.EXTRA_CATEGORY_ID, NO_ID)
             if (categoryId == NO_ID) return@setFragmentResultListener
             if (result.getBoolean(EditCategoryDialog.EXTRA_DELETED)) {
-                Toast.makeText(this, "Category deleted", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.category_deleted, Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(this, "Category updated", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.category_updated, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -93,7 +96,7 @@ class ManageCategoriesActivity : AppCompatActivity() {
         val emptyText = findViewById<TextView>(R.id.emptyText)
         if (categories.isEmpty()) {
             emptyText.visibility = View.VISIBLE
-            emptyText.text = "No categories yet.\nTap + to add one."
+            emptyText.setText(R.string.categories_empty)
         } else {
             emptyText.visibility = View.GONE
         }
@@ -121,6 +124,10 @@ class ManageCategoriesActivity : AppCompatActivity() {
             val category = categories[position]
             holder.title.text = category.name
             holder.subtitle.visibility = View.GONE
+            holder.itemView.contentDescription = holder.itemView.context.getString(
+                R.string.category_row_description,
+                category.name
+            )
             holder.itemView.setOnClickListener {
                 EditCategoryDialog.newInstance(category.id)
                     .show(supportFragmentManager, "edit_category")

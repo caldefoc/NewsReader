@@ -48,15 +48,18 @@ class ManageFeedsActivity : AppCompatActivity() {
         val toolbar = findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = "Manage Feeds"
+        supportActionBar?.title = getString(R.string.manage_feeds_title)
 
         val recyclerView = findViewById<RecyclerView>(R.id.listRecyclerView)
         recyclerView.layoutManager = LinearLayoutManager(this)
         adapter = FeedListAdapter()
         recyclerView.adapter = adapter
 
-        findViewById<FloatingActionButton>(R.id.fabAdd).setOnClickListener {
-            AddFeedDialog().show(supportFragmentManager, "add_feed")
+        findViewById<FloatingActionButton>(R.id.fabAdd).apply {
+            contentDescription = getString(R.string.add_feed)
+            setOnClickListener {
+                AddFeedDialog().show(supportFragmentManager, "add_feed")
+            }
         }
 
         registerDialogResultListeners()
@@ -76,16 +79,16 @@ class ManageFeedsActivity : AppCompatActivity() {
             val feedId = result.getLong(AddFeedDialog.EXTRA_FEED_ID, NO_ID)
             val workId = result.getString(AddFeedDialog.EXTRA_WORK_ID)?.let(UUID::fromString)
             if (feedId == NO_ID || workId == null) return@setFragmentResultListener
-            Toast.makeText(this, "Feed saved. Fetching articles…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.feed_saved_fetching, Toast.LENGTH_SHORT).show()
             observeFeedSync(workId)
         }
         supportFragmentManager.setFragmentResultListener(EditFeedDialog.REQUEST_KEY, this) { _, result ->
             val feedId = result.getLong(EditFeedDialog.EXTRA_FEED_ID, NO_ID)
             if (feedId == NO_ID) return@setFragmentResultListener
             if (result.getBoolean(EditFeedDialog.EXTRA_DELETED)) {
-                Toast.makeText(this, "Feed deleted", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.feed_deleted, Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(this, "Feed updated", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.feed_updated, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -110,13 +113,13 @@ class ManageFeedsActivity : AppCompatActivity() {
                 when (workInfo?.state) {
                     WorkInfo.State.SUCCEEDED -> Toast.makeText(
                         this,
-                        "Feed saved and fetched successfully",
+                        R.string.feed_fetched_success,
                         Toast.LENGTH_SHORT
                     ).show()
                     WorkInfo.State.FAILED,
                     WorkInfo.State.CANCELLED -> Toast.makeText(
                         this,
-                        "Feed saved, but fetching failed",
+                        R.string.feed_fetched_failed,
                         Toast.LENGTH_LONG
                     ).show()
                     else -> Unit
@@ -128,7 +131,7 @@ class ManageFeedsActivity : AppCompatActivity() {
         val emptyText = findViewById<TextView>(R.id.emptyText)
         if (feeds.isEmpty()) {
             emptyText.visibility = View.VISIBLE
-            emptyText.text = "No feeds yet.\nTap + to add one."
+            emptyText.setText(R.string.feeds_empty)
         } else {
             emptyText.visibility = View.GONE
         }
@@ -155,22 +158,33 @@ class ManageFeedsActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: FeedViewHolder, position: Int) {
             val feed = feeds[position]
+            val context = holder.itemView.context
             holder.title.text = feed.getEffectiveDisplayName()
             holder.subtitle.text = feed.url
             holder.subtitle.visibility = View.VISIBLE
             // Saving a feed and fetching it are different achievements, so each row states which of the
             // two last happened. A feed whose URL is unreachable still shows as saved, never as broken.
             val error = feed.lastSyncError
-            holder.status.text = when {
-                !error.isNullOrBlank() -> "Save OK - last fetch failed: $error"
-                feed.lastUpdateTime > 0L -> "Fetched " + android.text.format.DateUtils.getRelativeTimeSpanString(
-                    feed.lastUpdateTime,
-                    System.currentTimeMillis(),
-                    android.text.format.DateUtils.MINUTE_IN_MILLIS
+            val statusText = when {
+                !error.isNullOrBlank() -> context.getString(R.string.feed_save_ok_fetch_failed, error)
+                feed.lastUpdateTime > 0L -> context.getString(
+                    R.string.feed_fetched_relative,
+                    android.text.format.DateUtils.getRelativeTimeSpanString(
+                        feed.lastUpdateTime,
+                        System.currentTimeMillis(),
+                        android.text.format.DateUtils.MINUTE_IN_MILLIS
+                    )
                 )
-                else -> "Never fetched"
+                else -> context.getString(R.string.feed_never_fetched)
             }
+            holder.status.text = statusText
             holder.status.visibility = View.VISIBLE
+            holder.itemView.contentDescription = context.getString(
+                R.string.feed_row_description,
+                holder.title.text,
+                feed.url,
+                statusText
+            )
             holder.itemView.setOnClickListener {
                 EditFeedDialog.newInstance(feed.id)
                     .show(supportFragmentManager, "edit_feed")

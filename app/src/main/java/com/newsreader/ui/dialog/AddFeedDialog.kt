@@ -73,10 +73,10 @@ class AddFeedDialog : DialogFragment() {
         loadCategories()
 
         return AlertDialog.Builder(requireContext())
-            .setTitle("Add Feed")
+            .setTitle(R.string.add_feed)
             .setView(view)
-            .setPositiveButton("Add", null)
-            .setNegativeButton("Cancel") { _, _ ->
+            .setPositiveButton(R.string.action_add, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
                 cancelPendingSave()
                 dismiss()
             }
@@ -122,7 +122,7 @@ class AddFeedDialog : DialogFragment() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 categories = repository.getAllCategoriesSync()
                 val liveCategoryPosition = categorySpinner.selectedItemPosition
-                val categoryNames = mutableListOf("Uncategorised")
+                val categoryNames = mutableListOf(getString(R.string.uncategorised_option))
                 categoryNames.addAll(categories.map { it.name })
                 val adapter = ArrayAdapter(
                     requireContext(),
@@ -183,7 +183,7 @@ class AddFeedDialog : DialogFragment() {
         urlEdit.error = null
         if (name.isBlank()) {
             if (showValidationError) {
-                Toast.makeText(requireContext(), "Please fill all fields", Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.feed_fields_required, Toast.LENGTH_SHORT).show()
             }
             return null
         }
@@ -229,9 +229,9 @@ class AddFeedDialog : DialogFragment() {
                     }
                 }
                 val message = if (error is DuplicateFeedUrlException || error is FeedFetchException) {
-                    error.message ?: "Feed was not saved"
+                    error.message ?: getString(R.string.feed_not_saved)
                 } else {
-                    "Unable to enqueue feed save: ${error.message}"
+                    getString(R.string.feed_enqueue_failed, error.message.orEmpty())
                 }
                 showSaveError(workId, message)
             }
@@ -264,7 +264,7 @@ class AddFeedDialog : DialogFragment() {
             workInfo.state == WorkInfo.State.SUCCEEDED
         ) {
             showSaveError(workId, workInfo.outputData.getString(RssSyncWorker.EXTRA_ERROR_MESSAGE)
-                ?: "Feed was not saved")
+                ?: getString(R.string.feed_not_saved))
         }
     }
 
@@ -291,12 +291,15 @@ class AddFeedDialog : DialogFragment() {
                 if (feedId != null) {
                     completeSave(workId, feedId)
                 } else {
-                    showSaveError(workId, "Feed save is no longer available")
+                    showSaveError(workId, getString(R.string.feed_save_unavailable))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                showSaveError(workId, "Unable to restore feed save: ${error.message}")
+                showSaveError(
+                    workId,
+                    getString(R.string.feed_restore_failed, error.message.orEmpty())
+                )
             }
         }
     }

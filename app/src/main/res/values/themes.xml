@@ -1,36 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.NewsReader" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">#4CAF50</item>
-        <item name="colorPrimaryVariant">#388E3C</item>
-        <item name="colorOnPrimary">#FFFFFFFF</item>
-        <item name="colorSecondary">#03DAC5</item>
-        <item name="colorSecondaryVariant">#FF018786</item>
-        <item name="colorOnSecondary">#FF000000</item>
-        <item name="colorSurface">#FFFFFFFF</item>
-        <item name="colorOnSurface">#FF000000</item>
-        <item name="colorOnBackground">#FF000000</item>
-        <item name="android:statusBarColor">?attr/colorPrimaryVariant</item>
-        <item name="android:textColorPrimary">#FF000000</item>
-        <item name="android:textColorSecondary">#FF424242</item>
+    <!--
+        Material 3 theme. Every colour is a role backed by values/colors.xml and
+        values-night/colors.xml, so there is one theme file rather than a duplicated dark copy.
+    -->
+    <style name="Theme.NewsReader" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/color_primary</item>
+        <item name="colorOnPrimary">@color/color_on_primary</item>
+        <item name="colorPrimaryContainer">@color/color_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/color_on_primary_container</item>
+        <item name="colorPrimaryVariant">@color/color_primary_dark</item>
+        <item name="colorSecondary">@color/color_secondary</item>
+        <item name="colorOnSecondary">@color/color_on_secondary</item>
+        <item name="colorSecondaryContainer">@color/color_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/color_on_secondary_container</item>
+        <item name="colorSecondaryVariant">@color/color_secondary_dark</item>
+        <item name="colorSurface">@color/color_surface</item>
+        <item name="colorOnSurface">@color/color_on_surface</item>
+        <item name="colorSurfaceVariant">@color/color_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/color_on_surface_variant</item>
+        <item name="colorOutline">@color/color_outline</item>
+        <item name="colorError">@color/color_error</item>
+        <item name="colorOnError">@color/color_on_error</item>
+        <item name="android:colorBackground">@color/color_background</item>
+        <item name="colorOnBackground">@color/color_on_background</item>
+        <item name="android:statusBarColor">@color/color_primary_dark</item>
         <item name="preferenceTheme">@style/PreferenceTheme.NewsReader</item>
     </style>
-    
+
     <style name="PreferenceTheme.NewsReader" parent="PreferenceThemeOverlay">
         <item name="preferenceCategoryTitleTextAppearance">@style/PreferenceCategoryTitle</item>
         <item name="preferenceCategoryTitleTextColor">?android:attr/textColorPrimary</item>
         <item name="android:textColorPrimary">?android:attr/textColorPrimary</item>
         <item name="android:textColorSecondary">?android:attr/textColorSecondary</item>
     </style>
-    
+
     <style name="PreferenceCategoryTitle" parent="TextAppearance.AppCompat.Body2">
-        <item name="android:textSize">16sp</item>
+        <item name="android:textSize">@dimen/text_size_body</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorPrimary</item>
         <item name="android:textAllCaps">true</item>
     </style>
-    
-    <style name="Theme.NewsReader.AppBarOverlay" parent="ThemeOverlay.AppCompat.Dark.ActionBar" />
-    
-    <style name="Theme.NewsReader.PopupOverlay" parent="ThemeOverlay.AppCompat.Light" />
+
+    <style name="Theme.NewsReader.AppBarOverlay" parent="ThemeOverlay.AppCompat.DayNight.ActionBar" />
+
+    <style name="Theme.NewsReader.PopupOverlay" parent="ThemeOverlay.AppCompat.DayNight" />
 </resources>

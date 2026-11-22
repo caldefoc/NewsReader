@@ -3,8 +3,17 @@
     <!-- One place for the few dimensions that are structural rather than per-screen. -->
     <dimen name="drawer_width">288dp</dimen>
     <dimen name="touch_target_min">48dp</dimen>
+    <dimen name="spacing_xxs">2dp</dimen>
+    <dimen name="spacing_tiny">4dp</dimen>
     <dimen name="spacing_small">8dp</dimen>
+    <dimen name="spacing_compact">12dp</dimen>
     <dimen name="spacing_medium">16dp</dimen>
+    <dimen name="spacing_large">24dp</dimen>
+    <dimen name="card_corner_radius">8dp</dimen>
+    <dimen name="card_elevation">2dp</dimen>
+    <dimen name="text_size_caption">13sp</dimen>
+    <dimen name="text_size_section">14sp</dimen>
+    <dimen name="text_size_body">16sp</dimen>
     <dimen name="article_thumbnail_height">140dp</dimen>
     <dimen name="drawer_header_vertical_padding">20dp</dimen>
 </resources>

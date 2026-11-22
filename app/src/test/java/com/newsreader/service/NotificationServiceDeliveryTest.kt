@@ -270,7 +270,14 @@ class NotificationServiceDeliveryTest {
     private fun assertInbox(notification: Notification, lines: List<String>, total: Int) {
         assertEquals("android.app.Notification\$InboxStyle", notification.extras.getString(Notification.EXTRA_TEMPLATE))
         assertEquals(lines.toSet(), notification.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)!!.map { it.toString() }.toSet())
-        assertEquals("$total new article(s)", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(
+            app.resources.getQuantityString(
+                com.newsreader.R.plurals.notification_new_articles,
+                total,
+                total
+            ),
+            notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        )
     }
 
     private fun onlineContext(): Context {

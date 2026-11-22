@@ -32,10 +32,10 @@ class AddCategoryDialog : DialogFragment() {
             ?.let(UUID::fromString)
 
         return AlertDialog.Builder(requireContext())
-            .setTitle("Add Category")
+            .setTitle(R.string.add_category_title)
             .setView(view)
-            .setPositiveButton("Add", null)
-            .setNegativeButton("Cancel") { _, _ ->
+            .setPositiveButton(R.string.action_add, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
                 cancelPendingOperation()
                 dismiss()
             }
@@ -76,7 +76,7 @@ class AddCategoryDialog : DialogFragment() {
         }
         val name = nameEdit.text.toString()
         if (name.isEmpty()) {
-            Toast.makeText(requireContext(), "Please enter a category name", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.category_name_required, Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -133,7 +133,7 @@ class AddCategoryDialog : DialogFragment() {
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
         Toast.makeText(
             requireContext(),
-            "Unable to save category: ${error.message}",
+            getString(R.string.category_save_failed, error.message.orEmpty()),
             Toast.LENGTH_LONG
         ).show()
     }

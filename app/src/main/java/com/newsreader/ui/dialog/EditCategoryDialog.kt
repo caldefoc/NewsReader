@@ -41,14 +41,14 @@ class EditCategoryDialog : DialogFragment() {
         loadCurrentCategory(populateControls = savedInstanceState == null)
 
         return AlertDialog.Builder(requireContext())
-            .setTitle("Edit Category")
+            .setTitle(R.string.edit_category_title)
             .setView(view)
-            .setPositiveButton("Save", null)
-            .setNegativeButton("Cancel") { _, _ ->
+            .setPositiveButton(R.string.action_save, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
                 cancelPendingOperation()
                 dismiss()
             }
-            .setNeutralButton("Delete", null)
+            .setNeutralButton(R.string.action_delete, null)
             .create()
     }
 
@@ -122,7 +122,7 @@ class EditCategoryDialog : DialogFragment() {
         val currentCategory = category ?: return
         val name = nameEdit.text.toString()
         if (name.isEmpty()) {
-            Toast.makeText(requireContext(), "Please enter a category name", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.category_name_required, Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -142,15 +142,15 @@ class EditCategoryDialog : DialogFragment() {
     private fun showDeleteConfirmation() {
         if (category == null) return
         AlertDialog.Builder(requireContext())
-            .setTitle("Delete Category")
-            .setMessage("Are you sure you want to delete this category?")
-            .setPositiveButton("Delete") { _, _ ->
+            .setTitle(R.string.delete_category_title)
+            .setMessage(R.string.delete_category_message)
+            .setPositiveButton(R.string.action_delete) { _, _ ->
                 val operationId = UUID.randomUUID()
                 pendingOperationId = operationId
                 pendingOperation = DialogMutationViewModel.DELETE_CATEGORY
                 deleteCategory(operationId)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
@@ -208,7 +208,11 @@ class EditCategoryDialog : DialogFragment() {
         consumingOperationId = null
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
         (dialog as? AlertDialog)?.getButton(DialogInterface.BUTTON_NEUTRAL)?.isEnabled = true
-        Toast.makeText(requireContext(), "Unable to save category: ${error.message}", Toast.LENGTH_LONG).show()
+        Toast.makeText(
+            requireContext(),
+            getString(R.string.category_save_failed, error.message.orEmpty()),
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun dismissMissingEntity() {

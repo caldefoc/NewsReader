@@ -220,7 +220,7 @@ class SettingsRepositoryTest {
             assertNotNull("${preference.key} needs a default in the file", stored)
             assertEquals(preference.xmlDefault, stored)
             val summary = SettingsFragment.listPreferenceSummary(
-                stored, preference.entries, preference.entryValues
+                stored, preference.entries, preference.entryValues, "Not set"
             )
             assertNotEquals("${preference.key} summary", "Not set", summary.toString())
             assertEquals(preference.labelOf(preference.xmlDefault), summary.toString())
@@ -245,11 +245,15 @@ class SettingsRepositoryTest {
 
         assertEquals(
             "Not set",
-            SettingsFragment.listPreferenceSummary("12345", preference.entries, preference.entryValues).toString()
+            SettingsFragment.listPreferenceSummary(
+                "12345", preference.entries, preference.entryValues, "Not set"
+            ).toString()
         )
         assertEquals(
             "Not set",
-            SettingsFragment.listPreferenceSummary(null, preference.entries, preference.entryValues).toString()
+            SettingsFragment.listPreferenceSummary(
+                null, preference.entries, preference.entryValues, "Not set"
+            ).toString()
         )
     }
 

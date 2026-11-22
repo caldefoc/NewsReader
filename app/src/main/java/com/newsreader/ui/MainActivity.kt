@@ -1,5 +1,6 @@
 package com.newsreader.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.text.format.DateUtils
@@ -405,7 +406,11 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     val newFavoriteStatus = !article.isFavorite
                     repository.updateFavoriteStatus(article.id, newFavoriteStatus)
-                    val message = if (newFavoriteStatus) "Added to favorites" else "Removed from favorites"
+                    val message = if (newFavoriteStatus) {
+                        R.string.article_added_favorites
+                    } else {
+                        R.string.article_removed_favorites
+                    }
                     Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
                 }
             },
@@ -437,7 +442,7 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(
                             this@MainActivity,
                             result.userVisibleError
-                                ?: "No connection available, syncing was skipped",
+                                ?: getString(R.string.sync_no_connection),
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -445,7 +450,11 @@ class MainActivity : AppCompatActivity() {
                     throw cancelled
                 } catch (error: Exception) {
                     android.util.Log.e("MainActivity", "Refresh crashed", error)
-                    Toast.makeText(this@MainActivity, "Refresh failed", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this@MainActivity,
+                        R.string.refresh_failed,
+                        Toast.LENGTH_SHORT
+                    ).show()
                 } finally {
                     swipeRefreshLayout.isRefreshing = false
                 }
@@ -459,7 +468,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun renderSyncStatus(feeds: List<Feed>) {
         val status = findViewById<TextView>(R.id.syncStatusText)
-        status.text = syncStatusLine(feeds)
+        status.text = syncStatusLine(feeds, this)
         status.visibility = if (status.text.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
@@ -615,6 +624,7 @@ class MainActivity : AppCompatActivity() {
         val search = searchItem?.actionView as? SearchView
         searchView = search
         search?.queryHint = getString(R.string.search_hint)
+        search?.contentDescription = getString(R.string.menu_search)
         // Restore the query before attaching the listener so restoration is not echoed back as an edit.
         search?.setQuery(articleListViewModel.query.value.search, false)
         search?.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
@@ -670,7 +680,7 @@ class MainActivity : AppCompatActivity() {
                 if (result.userVisibleError != null || result.wasDeferred) {
                     Toast.makeText(
                         this@MainActivity,
-                        result.userVisibleError ?: "No connection available, syncing was skipped",
+                        result.userVisibleError ?: getString(R.string.sync_no_connection),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -678,7 +688,7 @@ class MainActivity : AppCompatActivity() {
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.e("MainActivity", "Refresh crashed", error)
-                Toast.makeText(this@MainActivity, "Refresh failed", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, R.string.refresh_failed, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -712,22 +722,33 @@ class MainActivity : AppCompatActivity() {
          * The suite missed it because every test that touches the UI provides data; `maxOfOrNull` is the
          * fix and `MainActivitySyncStatusTest` is what keeps it fixed.
          */
-        internal fun syncStatusLine(feeds: List<Feed>): CharSequence? {
+        internal fun syncStatusLine(feeds: List<Feed>, context: Context): CharSequence? {
             val failing = feeds.count { !it.lastSyncError.isNullOrBlank() }
             if (failing > 0) {
                 val first = feeds.first { !it.lastSyncError.isNullOrBlank() }
                 return if (failing == 1) {
-                    "${first.getEffectiveDisplayName()}: ${first.lastSyncError}"
+                    context.getString(
+                        R.string.sync_failed_feed,
+                        first.getEffectiveDisplayName(),
+                        first.lastSyncError.orEmpty()
+                    )
                 } else {
-                    "$failing feeds could not be synced. See Manage Feeds."
+                    context.resources.getQuantityString(
+                        R.plurals.sync_failed_feeds,
+                        failing,
+                        failing
+                    )
                 }
             }
             val lastSuccess = feeds.maxOfOrNull { it.lastUpdateTime } ?: 0L
             if (lastSuccess <= 0L) return null
-            return "Updated " + DateUtils.getRelativeTimeSpanString(
-                lastSuccess,
-                System.currentTimeMillis(),
-                DateUtils.MINUTE_IN_MILLIS
+            return context.getString(
+                R.string.sync_updated,
+                DateUtils.getRelativeTimeSpanString(
+                    lastSuccess,
+                    System.currentTimeMillis(),
+                    DateUtils.MINUTE_IN_MILLIS
+                )
             )
         }
     }

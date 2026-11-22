@@ -16,29 +16,10 @@ class AboutActivity : AppCompatActivity() {
         
         setupToolbar()
         
-        findViewById<TextView>(R.id.titleText).text = "NewsReader"
-        findViewById<TextView>(R.id.versionText).text = "Version ${BuildConfig.VERSION_NAME}"
-        findViewById<TextView>(R.id.aboutText).text = """
-            NewsReader is a private RSS and Atom feed reader for Android.
-
-            Features:
-            • Read feeds from sources you add
-            • Organize feeds into categories
-            • Mark articles read or unread and keep favorites
-            • Offline reading for articles you choose to download, with a bounded image cache and a clear placeholder when a picture is not available
-            • Dark mode support
-            • OPML import and export through the system file picker
-            • Background updates with local notifications
-
-            What is new in 1.0:
-            • Safer article rendering: scripts are removed and links open in your browser
-            • Reliable background sync that follows your update and network settings
-            • Android 16 (API 36) target with edge-to-edge screens
-
-            NewsReader has no accounts, ads, analytics, or developer-operated server.
-
-            © 2026 CaldeFoc
-        """.trimIndent()
+        findViewById<TextView>(R.id.titleText).text = getString(R.string.about_product_name)
+        findViewById<TextView>(R.id.versionText).text =
+            getString(R.string.about_version, BuildConfig.VERSION_NAME)
+        findViewById<TextView>(R.id.aboutText).text = getString(R.string.about_body)
 
         findViewById<View>(R.id.privacyPolicyButton).setOnClickListener {
             AlertDialog.Builder(this)
@@ -53,7 +34,7 @@ class AboutActivity : AppCompatActivity() {
         val toolbar = findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = "About"
+        supportActionBar?.title = getString(R.string.about_title)
     }
     
     override fun onSupportNavigateUp(): Boolean {

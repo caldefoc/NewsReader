@@ -23,7 +23,7 @@
             android:background="?attr/colorPrimary"
             app:logo="@mipmap/ic_launcher_foreground"
             app:popupTheme="@style/Theme.NewsReader.PopupOverlay"
-            app:title="Settings" />
+            app:title="@string/settings_title" />
 
     </com.google.android.material.appbar.AppBarLayout>
 

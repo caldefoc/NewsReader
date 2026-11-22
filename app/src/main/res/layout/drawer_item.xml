@@ -28,7 +28,7 @@
         android:layout_marginStart="@dimen/spacing_small"
         android:gravity="end"
         android:importantForAccessibility="no"
-        android:minWidth="24dp"
+        android:minWidth="@dimen/spacing_large"
         android:textAppearance="@style/TextAppearance.AppCompat.Caption"
         android:textColor="?attr/colorPrimary"
         android:textStyle="bold"

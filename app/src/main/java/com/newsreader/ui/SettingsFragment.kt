@@ -66,7 +66,11 @@ class SettingsFragment : PreferenceFragmentCompat(),
             setupPreferences()
         } catch (e: Exception) {
             android.util.Log.e("SettingsFragment", "Error loading preferences", e)
-            Toast.makeText(requireContext(), "Error loading settings: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                requireContext(),
+                getString(R.string.settings_load_error, e.message.orEmpty()),
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
     
@@ -104,9 +108,14 @@ class SettingsFragment : PreferenceFragmentCompat(),
         findPreference<ListPreference>("update_interval")?.let { pref ->
             pref.summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
                 try {
-                    listPreferenceSummary(preference.value, preference.entries, preference.entryValues)
+                    listPreferenceSummary(
+                        preference.value,
+                        preference.entries,
+                        preference.entryValues,
+                        getString(R.string.not_set)
+                    )
                 } catch (e: Exception) {
-                    NOT_SET_SUMMARY
+                    getString(R.string.not_set)
                 }
             }
         }
@@ -114,9 +123,14 @@ class SettingsFragment : PreferenceFragmentCompat(),
         findPreference<ListPreference>("cache_keep_days")?.let { pref ->
             pref.summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
                 try {
-                    listPreferenceSummary(preference.value, preference.entries, preference.entryValues)
+                    listPreferenceSummary(
+                        preference.value,
+                        preference.entries,
+                        preference.entryValues,
+                        getString(R.string.not_set)
+                    )
                 } catch (e: Exception) {
-                    NOT_SET_SUMMARY
+                    getString(R.string.not_set)
                 }
             }
         }
@@ -124,9 +138,14 @@ class SettingsFragment : PreferenceFragmentCompat(),
         findPreference<ListPreference>("auto_cleanup_days")?.let { pref ->
             pref.summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
                 try {
-                    listPreferenceSummary(preference.value, preference.entries, preference.entryValues)
+                    listPreferenceSummary(
+                        preference.value,
+                        preference.entries,
+                        preference.entryValues,
+                        getString(R.string.not_set)
+                    )
                 } catch (e: Exception) {
-                    NOT_SET_SUMMARY
+                    getString(R.string.not_set)
                 }
             }
         }
@@ -243,11 +262,11 @@ class SettingsFragment : PreferenceFragmentCompat(),
         val appEnabled = SettingsRepository(ctx).notificationsEnabled
         preference.isChecked = appEnabled && hasPermission && systemEnabled && channelEnabled
         preference.summary = when {
-            !hasPermission -> "Notification permission not granted. Enable notifications to allow access, or use Android notification settings."
-            !systemEnabled -> "Notifications are disabled in Android notification settings."
-            !channelEnabled -> "The articles channel is disabled in Android notification settings."
-            !appEnabled -> "Notifications are turned off in this app."
-            else -> "Show notifications for new articles"
+            !hasPermission -> getString(R.string.notifications_permission_missing)
+            !systemEnabled -> getString(R.string.notifications_system_disabled)
+            !channelEnabled -> getString(R.string.notifications_channel_disabled)
+            !appEnabled -> getString(R.string.notifications_app_disabled)
+            else -> getString(R.string.pref_notifications_summary)
         }
     }
 
@@ -263,7 +282,7 @@ class SettingsFragment : PreferenceFragmentCompat(),
                 .putInt("scheduled_minute", selectedMinute)
                 .apply()
             
-            val timeString = String.format("%02d:%02d", selectedHour, selectedMinute)
+            val timeString = getString(R.string.scheduled_time_format, selectedHour, selectedMinute)
             findPreference<Preference>("scheduled_update_time")?.summary = timeString
         }, hour, minute, true).show()
     }
@@ -286,12 +305,12 @@ class SettingsFragment : PreferenceFragmentCompat(),
                 val feeds = repository.getAllFeedsSync()
                 val categories = repository.getAllCategoriesSync()
                 OpmlManager.exportOpml(ctx, uri, feeds, categories)
-                Toast.makeText(ctx, "OPML exported", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, R.string.opml_exported, Toast.LENGTH_SHORT).show()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 android.util.Log.e("SettingsFragment", "OPML export failed", e)
-                Toast.makeText(ctx, "Failed to export OPML", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, R.string.opml_export_failed, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -310,7 +329,7 @@ class SettingsFragment : PreferenceFragmentCompat(),
                 throw e
             } catch (e: Exception) {
                 android.util.Log.e("SettingsFragment", "OPML import failed", e)
-                Toast.makeText(ctx, "Failed to import OPML", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, R.string.opml_import_failed, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -322,16 +341,20 @@ class SettingsFragment : PreferenceFragmentCompat(),
                 val settings = SettingsRepository(ctx)
                 val keepDays = settings.cacheKeepDays
                 if (keepDays == null) {
-                    Toast.makeText(ctx, "Cache cleanup is disabled (Keep Read Items = Never)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, R.string.cache_cleanup_disabled, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 // Same entry point the daily CleanupWorker uses, so the button cannot keep a different set
                 // of rows from what the automatic schedule would have kept.
                 CleanupWorker.cleanupNow(repository, keepDays, settings.keepFavorites)
-                Toast.makeText(ctx, "Cache cleaned", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, R.string.cache_cleaned, Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 android.util.Log.e("SettingsFragment", "Error cleaning cache", e)
-                Toast.makeText(ctx, "Error cleaning cache: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    ctx,
+                    getString(R.string.cache_clean_failed, e.message.orEmpty()),
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -351,7 +374,7 @@ class SettingsFragment : PreferenceFragmentCompat(),
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                preference.summary = "Unavailable"
+                preference.summary = getString(R.string.unavailable)
             }
         }
     }
@@ -390,7 +413,11 @@ class SettingsFragment : PreferenceFragmentCompat(),
                 Glide.get(ctx.applicationContext).clearMemory()
                 Toast.makeText(
                     ctx,
-                    getString(R.string.remove_downloads_done, removed),
+                    resources.getQuantityString(
+                        R.plurals.remove_downloads_done,
+                        removed,
+                        removed
+                    ),
                     Toast.LENGTH_SHORT
                 ).show()
                 updateDownloadUsage()
@@ -398,7 +425,7 @@ class SettingsFragment : PreferenceFragmentCompat(),
                 throw e
             } catch (e: Exception) {
                 android.util.Log.e("SettingsFragment", "Remove downloads failed", e)
-                Toast.makeText(ctx, "Failed to remove downloads", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, R.string.remove_downloads_failed, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -426,8 +453,6 @@ class SettingsFragment : PreferenceFragmentCompat(),
     }
 
     companion object {
-        private const val NOT_SET_SUMMARY = "Not set"
-
         /** Preferences that change what background work should exist, and so require a reconcile. */
         private val SCHEDULING_KEYS = setOf(
             "auto_update",
@@ -447,10 +472,11 @@ class SettingsFragment : PreferenceFragmentCompat(),
         internal fun listPreferenceSummary(
             value: String?,
             entries: Array<out CharSequence>?,
-            entryValues: Array<out CharSequence>?
+            entryValues: Array<out CharSequence>?,
+            notSet: CharSequence
         ): CharSequence {
             val index = entryValues?.indexOfLast { it == value } ?: -1
-            return if (index >= 0 && entries != null && index < entries.size) entries[index] else NOT_SET_SUMMARY
+            return if (index >= 0 && entries != null && index < entries.size) entries[index] else notSet
         }
     }
 }

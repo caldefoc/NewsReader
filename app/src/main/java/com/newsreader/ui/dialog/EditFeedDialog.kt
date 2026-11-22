@@ -70,14 +70,14 @@ class EditFeedDialog : DialogFragment() {
         loadCurrentFeed(populateControls = savedInstanceState == null)
 
         return AlertDialog.Builder(requireContext())
-            .setTitle("Edit Feed")
+            .setTitle(R.string.edit_feed_title)
             .setView(view)
-            .setPositiveButton("Save", null)
-            .setNegativeButton("Cancel") { _, _ ->
+            .setPositiveButton(R.string.action_save, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
                 cancelPendingOperation()
                 dismiss()
             }
-            .setNeutralButton("Delete", null)
+            .setNeutralButton(R.string.action_delete, null)
             .create()
     }
 
@@ -145,7 +145,7 @@ class EditFeedDialog : DialogFragment() {
                     checkWifiOnly.isChecked = currentFeed.wifiOnly
                 }
 
-                val categoryNames = mutableListOf("Uncategorised")
+                val categoryNames = mutableListOf(getString(R.string.uncategorised_option))
                 categoryNames.addAll(categories.map { it.name })
                 val adapter = ArrayAdapter(
                     requireContext(),
@@ -196,7 +196,7 @@ class EditFeedDialog : DialogFragment() {
         }
         urlEdit.error = null
         if (name.isBlank()) {
-            Toast.makeText(requireContext(), "Please fill all fields", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.feed_fields_required, Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -228,15 +228,15 @@ class EditFeedDialog : DialogFragment() {
     private fun showDeleteConfirmation() {
         if (feed == null) return
         AlertDialog.Builder(requireContext())
-            .setTitle("Delete Feed")
-            .setMessage("Are you sure you want to delete this feed?")
-            .setPositiveButton("Delete") { _, _ ->
+            .setTitle(R.string.delete_feed_title)
+            .setMessage(R.string.delete_feed_message)
+            .setPositiveButton(R.string.action_delete) { _, _ ->
                 val operationId = UUID.randomUUID()
                 pendingOperationId = operationId
                 pendingOperation = DialogMutationViewModel.DELETE_FEED
                 deleteFeed(operationId)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
@@ -297,7 +297,11 @@ class EditFeedDialog : DialogFragment() {
         if (error is DuplicateFeedUrlException || error is FeedFetchException) {
             urlEdit.error = error.message
         } else {
-            Toast.makeText(requireContext(), "Unable to save feed: ${error.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                requireContext(),
+                getString(R.string.feed_save_failed, error.message.orEmpty()),
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 

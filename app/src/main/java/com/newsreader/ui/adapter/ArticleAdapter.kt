@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -41,28 +42,51 @@ class ArticleAdapter(
         private val thumbnailView: ImageView = itemView.findViewById(R.id.articleThumbnail)
 
         fun bind(article: Article) {
+            val context = itemView.context
+            val source = feedMap[article.feedId] ?: context.getString(R.string.unknown_source)
+            val date = formatDate(article.pubDate)
+
             titleTextView.text = article.title
             // Strip HTML tags from description
             val cleanDescription = stripHtml(article.description)
-            descriptionTextView.text = cleanDescription.ifEmpty { "No description available" }
-            sourceTextView.text = feedMap[article.feedId] ?: "Unknown"
-            dateTextView.text = formatDate(article.pubDate)
+            descriptionTextView.text = cleanDescription.ifEmpty {
+                context.getString(R.string.article_no_description)
+            }
+            sourceTextView.text = source
+            dateTextView.text = date
+
+            // One spoken sentence describes the whole card; the individual labels are decorative.
+            itemView.contentDescription = if (article.isFavorite) {
+                context.getString(
+                    R.string.article_row_description_favorite,
+                    article.title,
+                    source,
+                    date
+                )
+            } else {
+                context.getString(R.string.article_row_description, article.title, source, date)
+            }
 
             bindThumbnail(article.imageUrl)
-            
+
             // Use star icons with better visual distinction
             if (article.isFavorite) {
                 favoriteButton.setImageResource(android.R.drawable.btn_star_big_on)
-                favoriteButton.setColorFilter(android.graphics.Color.parseColor("#FFD700")) // Gold color
+                favoriteButton.setColorFilter(
+                    ContextCompat.getColor(context, R.color.favorite_selected)
+                )
             } else {
                 favoriteButton.setImageResource(android.R.drawable.btn_star_big_off)
                 favoriteButton.clearColorFilter()
             }
-            
+            favoriteButton.contentDescription = context.getString(
+                if (article.isFavorite) R.string.article_unfavorite else R.string.article_favorite
+            )
+
             favoriteButton.setOnClickListener {
                 onFavoriteClick(article)
             }
-            
+
             itemView.setOnClickListener {
                 onItemClick(article)
             }
@@ -110,21 +134,33 @@ class ArticleAdapter(
         }
         
         private fun formatDate(timestamp: Long): String {
-            if (timestamp == 0L) return "Undated"
+            val context = itemView.context
+            if (timestamp == 0L) return context.getString(R.string.date_undated)
 
             val date = Date(timestamp)
             val now = Date()
             val diff = now.time - date.time
             val hours = diff / (60 * 60 * 1000)
             val days = diff / (24 * 60 * 60 * 1000)
-            
+
             return when {
-                hours < 1 -> "Just now"
-                hours == 1L -> "1 hour ago"
-                hours < 24 -> "$hours hours ago"
-                days == 1L -> "Yesterday"
-                days < 7L -> "$days days ago"
-                else -> SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(date)
+                hours < 1 -> context.getString(R.string.date_just_now)
+                hours < 24 -> context.resources.getQuantityString(
+                    R.plurals.date_hours_ago,
+                    hours.toInt(),
+                    hours.toInt()
+                )
+                days == 1L -> context.getString(R.string.date_yesterday)
+                days < 7L -> context.resources.getQuantityString(
+                    R.plurals.date_days_ago,
+                    days.toInt(),
+                    days.toInt()
+                )
+                else -> {
+                    val locale = Locale.getDefault()
+                    val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMdHm")
+                    SimpleDateFormat(pattern, locale).format(date)
+                }
             }
         }
     }

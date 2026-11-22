@@ -3,18 +3,18 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="@dimen/spacing_medium">
 
     <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp">
+        android:layout_marginBottom="@dimen/spacing_small">
 
         <EditText
             android:id="@+id/feedName"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Feed Name (from RSS)"
+            android:hint="@string/feed_name_hint"
             android:inputType="text" />
 
     </com.google.android.material.textfield.TextInputLayout>
@@ -22,13 +22,13 @@
     <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp">
+        android:layout_marginBottom="@dimen/spacing_small">
 
         <EditText
             android:id="@+id/feedDisplayName"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Display Name (optional, shown in app)"
+            android:hint="@string/feed_display_name_hint"
             android:inputType="text" />
 
     </com.google.android.material.textfield.TextInputLayout>
@@ -36,13 +36,13 @@
     <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp">
+        android:layout_marginBottom="@dimen/spacing_small">
 
         <EditText
             android:id="@+id/feedUrl"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Feed URL"
+            android:hint="@string/feed_url_hint"
             android:inputType="textUri" />
 
     </com.google.android.material.textfield.TextInputLayout>
@@ -50,15 +50,17 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Category"
-        android:textAppearance="@style/TextAppearance.AppCompat.Caption"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="4dp" />
+        android:layout_marginTop="@dimen/spacing_small"
+        android:layout_marginBottom="@dimen/spacing_tiny"
+        android:labelFor="@id/categorySpinner"
+        android:text="@string/category_label"
+        android:textAppearance="@style/TextAppearance.AppCompat.Caption" />
 
     <Spinner
         android:id="@+id/categorySpinner"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content" />
+        android:layout_height="wrap_content"
+        android:minHeight="@dimen/touch_target_min" />
 
     <!-- Intentionally hidden until their implementations land (plan Stage 2: hide rather than
          present nonfunctional controls). downloadAllPictures has no consumer that fetches
@@ -70,21 +72,24 @@
         android:id="@+id/checkRetrieveFullText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Retrieve full article text"
-        android:visibility="gone"
-        android:layout_marginTop="12dp" />
+        android:layout_marginTop="@dimen/spacing_compact"
+        android:minHeight="@dimen/touch_target_min"
+        android:text="@string/retrieve_full_text"
+        android:visibility="gone" />
 
     <CheckBox
         android:id="@+id/checkDownloadAllPictures"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Download all pictures"
+        android:minHeight="@dimen/touch_target_min"
+        android:text="@string/download_all_pictures"
         android:visibility="gone" />
 
     <CheckBox
         android:id="@+id/checkWifiOnly"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="WiFi only update" />
+        android:minHeight="@dimen/touch_target_min"
+        android:text="@string/wifi_only_update" />
 
 </LinearLayout>

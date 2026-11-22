@@ -4,23 +4,25 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="4dp"
+    android:layout_margin="@dimen/spacing_tiny"
+    android:focusable="true"
     app:cardBackgroundColor="?attr/colorSurface"
-    app:cardCornerRadius="8dp"
-    app:cardElevation="2dp">
+    app:cardCornerRadius="@dimen/card_corner_radius"
+    app:cardElevation="@dimen/card_elevation">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="@dimen/spacing_compact">
 
         <ImageView
             android:id="@+id/articleThumbnail"
             android:layout_width="match_parent"
-            android:layout_height="140dp"
-            android:layout_marginBottom="8dp"
+            android:layout_height="@dimen/article_thumbnail_height"
+            android:layout_marginBottom="@dimen/spacing_small"
             android:contentDescription="@null"
+            android:importantForAccessibility="no"
             android:scaleType="centerCrop"
             android:visibility="gone"
             tools:src="@drawable/image_placeholder" />
@@ -35,15 +37,16 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textAppearance="@style/TextAppearance.AppCompat.Subhead"
-                android:textStyle="bold"
+                android:ellipsize="end"
+                android:importantForAccessibility="no"
                 android:maxLines="2"
-                android:ellipsize="end" />
+                android:textAppearance="@style/TextAppearance.AppCompat.Subhead"
+                android:textStyle="bold" />
 
             <ImageButton
                 android:id="@+id/favoriteButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="@dimen/touch_target_min"
+                android:layout_height="@dimen/touch_target_min"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/article_favorite"
                 android:src="@android:drawable/btn_star_big_off"
@@ -55,15 +58,16 @@
             android:id="@+id/articleDescription"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textAppearance="@style/TextAppearance.AppCompat.Body2"
+            android:layout_marginTop="@dimen/spacing_tiny"
+            android:ellipsize="end"
+            android:importantForAccessibility="no"
             android:maxLines="2"
-            android:ellipsize="end" />
+            android:textAppearance="@style/TextAppearance.AppCompat.Body2" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="@dimen/spacing_small"
             android:orientation="horizontal">
 
             <TextView
@@ -71,6 +75,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:importantForAccessibility="no"
                 android:textAppearance="@style/TextAppearance.AppCompat.Caption"
                 android:textColor="?attr/colorControlNormal" />
 
@@ -78,6 +83,7 @@
                 android:id="@+id/articleDate"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:importantForAccessibility="no"
                 android:textAppearance="@style/TextAppearance.AppCompat.Caption"
                 android:textColor="?attr/colorControlNormal" />
 
