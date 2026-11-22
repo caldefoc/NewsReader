@@ -4,6 +4,21 @@ plugins {
     id 'kotlin-kapt'
 }
 
+// Release signing comes from the environment or an untracked keystore.properties in the repository
+// root; neither the keystore nor its passwords are ever committed. A missing configuration only
+// leaves the release artifact unsigned, so CI can still run bundleRelease.
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def releaseStoreFile = System.getenv("NEWSREADER_KEYSTORE_FILE") ?: keystoreProperties.getProperty("storeFile")
+def releaseStorePassword = System.getenv("NEWSREADER_KEYSTORE_PASSWORD") ?: keystoreProperties.getProperty("storePassword")
+def releaseKeyAlias = System.getenv("NEWSREADER_KEY_ALIAS") ?: keystoreProperties.getProperty("keyAlias")
+def releaseKeyPassword = System.getenv("NEWSREADER_KEY_PASSWORD") ?: keystoreProperties.getProperty("keyPassword")
+def hasReleaseSigning = [releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword]
+    .every { value -> value != null && !value.toString().trim().isEmpty() }
+
 android {
     namespace 'com.newsreader'
     compileSdk 36
@@ -30,16 +45,31 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile rootProject.file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
     
     lint {
         abortOnError true
-        checkReleaseBuilds false
+        checkReleaseBuilds true
         baseline file("lint-baseline.xml")
     }
     
