@@ -2,9 +2,10 @@ name: Android CI
 
 on:
   pull_request:
+  # Every push, on every branch. The Stage 7-9 suites (full-text extraction/sanitization,
+  # offline downloads and quotas, and the navigation/search/bulk reading surface) are ordinary
+  # JVM tests, so `testDebugUnitTest` below runs them in full on each push.
   push:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -35,8 +36,11 @@ jobs:
           Write-Host "ANDROID_SDK_ROOT=$env:ANDROID_SDK_ROOT"
           Get-ChildItem "$env:ANDROID_HOME\platforms" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
 
-      - name: Run unit tests
-        run: .\gradlew.bat testDebugUnitTest
+      # Runs every JVM test, including the Stage 7 reader/parser suites, the Stage 8 download
+      # and quota suites, and the Stage 9 navigation/search/bulk suites. Instrumented
+      # (connected) tests need a device or emulator and are intentionally never run here.
+      - name: Run the full Stage 7-9 unit suites
+        run: .\gradlew.bat testDebugUnitTest --stacktrace
 
       - name: Run lint
         run: .\gradlew.bat lintDebug
