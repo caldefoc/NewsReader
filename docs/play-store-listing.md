@@ -82,9 +82,11 @@ filter or host.
 - **Government app:** no.
 - **Financial features:** no.
 - **Health:** no.
-- **Permissions in the manifest:** `INTERNET`, `ACCESS_NETWORK_STATE`, `RECEIVE_BOOT_COMPLETED`,
-  `POST_NOTIFICATIONS` (runtime, optional). WorkManager contributes `WAKE_LOCK` in the merged
-  manifest.
+- **Permissions in the manifest:** the app itself declares `INTERNET`, `ACCESS_NETWORK_STATE`,
+  `RECEIVE_BOOT_COMPLETED`, and `POST_NOTIFICATIONS` (runtime, optional). The merged manifest adds
+  `WAKE_LOCK` and `FOREGROUND_SERVICE` from WorkManager, plus the signature-level
+  `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` that AndroidX adds for the `targetSdk` this app builds
+  against. None of these are runtime permissions the user is asked for.
 
 ## Screenshots / store assets **[owner]**
 

@@ -37,6 +37,9 @@ android {
         unitTests.returnDefaultValues = true
         unitTests.includeAndroidResources = true
         unitTests.all {
+            // Gradle's 512 MB default is too small once Robolectric loads the API 25-36 android-all
+            // images side by side; the loader reports that as an OutOfMemoryError per sandbox.
+            maxHeapSize = '2g'
             // Robolectric's android interceptors reflect into java.base internals (e.g. the
             // FileDescriptor behind a resolver stream), which JDK 17+ modules otherwise deny.
             jvmArgs '--add-opens=java.base/java.io=ALL-UNNAMED',
@@ -148,17 +151,22 @@ dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
 
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'io.mockk:mockk:1.12.5'
+    // 1.12.5's inline instrumentation cannot mock framework classes on the API 36 image - every { }
+    // then reports "make sure the object inside the block is a mock".
+    testImplementation 'io.mockk:mockk:1.13.17'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1'
     testImplementation 'androidx.arch.core:core-testing:2.2.0'
     testImplementation 'androidx.test:core:1.5.0'
-    testImplementation 'org.robolectric:robolectric:4.14.1'
+    // 4.16 is the first line that can run against API 36; 4.15 stops at 35 and throws from
+    // DefaultSdkPicker once targetSdk is 36. It covers API 23-36, which still includes the sdk=25
+    // pins these suites use, and running the API 36 image requires a Java 21 test JVM.
+    testImplementation 'org.robolectric:robolectric:4.16.1'
     testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
     testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
     testImplementation 'androidx.work:work-testing:2.8.1'
     androidTestImplementation 'androidx.test.ext:junit:1.1.5'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
     androidTestImplementation 'androidx.room:room-testing:2.6.1'
-    androidTestImplementation 'io.mockk:mockk-android:1.12.5'
+    androidTestImplementation 'io.mockk:mockk-android:1.13.17'
     androidTestImplementation 'androidx.work:work-testing:2.8.1'
 }

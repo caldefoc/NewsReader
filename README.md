@@ -50,7 +50,7 @@ stages and are not offered by this build.
 ## Installation
 
 1. Clone the repository
-2. Open in Android Studio (JDK 17)
+2. Open in Android Studio (JDK 21; the unit tests need a Java 21 test JVM to run the API 36 image)
 3. Sync Gradle files
 4. Build and run
 
