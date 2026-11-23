@@ -115,8 +115,16 @@ class FeedFetcherTest {
         }
     }
 
+    @Test fun acceptsJsonFeedMediaTypes(): Unit = MockWebServer().use { server ->
+        listOf("application/json", "application/feed+json", "application/json; charset=utf-8").forEach { type ->
+            val body = """{"version":"https://jsonfeed.org/version/1.1","title":"J","items":[]}"""
+            server.enqueue(MockResponse().setHeader("Content-Type", type).setBody(body))
+            assertEquals(body, runBlocking { fetcher().fetchFeed(server.url("/").toString()) }.text())
+        }
+    }
+
     @Test fun rejectsMissingGarbageAndWrongMediaTypes(): Unit = MockWebServer().use { server ->
-        listOf(null, "garbage", "text/plain", "text/html", "application/json", "application/xml-junk").forEach { type ->
+        listOf(null, "garbage", "text/plain", "text/html", "application/xml-junk").forEach { type ->
             val response = MockResponse().setBody(xml)
             if (type != null) response.setHeader("Content-Type", type)
             server.enqueue(response)
@@ -346,7 +354,15 @@ class FeedFetcherTest {
 
     @Test fun statusesHaveExplicitSafeRetryMapping(): Unit = MockWebServer().use { server ->
         listOf(400, 401, 403, 404, 408, 410, 429, 500, 502, 503).forEach { status ->
-            server.enqueue(MockResponse().setStatus("HTTP/1.1 $status secret reason").setBody("secret body"))
+            val response = MockResponse().setStatus("HTTP/1.1 $status secret reason").setBody("secret body")
+            if (status == 429 || status == 503) response.setHeader("Retry-After", "0")
+            server.enqueue(response)
+            // 429/503 earn exactly one bounded automatic retry, so a second queued response is
+            // what lets the retry run and then surface the final failure.
+            if (status == 429 || status == 503) {
+                server.enqueue(MockResponse().setStatus("HTTP/1.1 $status secret reason")
+                    .setHeader("Retry-After", "0").setBody("secret body"))
+            }
             val error = failure(FeedFetchException.Reason.HTTP_STATUS) { fetcher().fetchFeed(server.url("/?token=secret").toString()) }
             assertEquals(status, error.statusCode)
             assertEquals("retryable HTTP $status", status == 408 || status == 429 || status in 500..599, error.retryable)

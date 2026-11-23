@@ -5,9 +5,11 @@ import androidx.room.withTransaction
 import com.newsreader.data.dao.ArticleDao
 import com.newsreader.data.dao.CategoryDao
 import com.newsreader.data.dao.FeedDao
+import com.newsreader.data.dao.ReaderContentDao
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.Category
 import com.newsreader.data.model.Feed
+import com.newsreader.data.model.ReaderContent
 import com.newsreader.data.remote.FeedFetchException
 import com.newsreader.data.remote.FeedUrlPolicy
 import kotlinx.coroutines.flow.Flow
@@ -16,7 +18,13 @@ class NewsRepository(
     private val categoryDao: CategoryDao,
     private val feedDao: FeedDao,
     private val articleDao: ArticleDao,
-    private val database: RoomDatabase? = null
+    private val database: RoomDatabase? = null,
+    /**
+     * Reader-only storage. Optional so the many DAO-focused tests that build a repository over mocked
+     * DAOs keep compiling; the application always supplies it. When absent the reader helpers are
+     * inert rather than failing, which keeps every non-reader code path unchanged.
+     */
+    private val readerContentDao: ReaderContentDao? = null
 ) {
     /**
      * Runs [block] as ONE database transaction when this repository was built with its database, so a
@@ -85,6 +93,8 @@ class NewsRepository(
     ) = feedDao.updateSyncMetadata(feedId, description, lastUpdateTime)
     suspend fun recordFeedSyncFailure(feedId: Long, attemptTime: Long, error: String) =
         feedDao.recordSyncFailure(feedId, attemptTime, error)
+    suspend fun updateFeedValidators(feedId: Long, etag: String?, lastModified: String?) =
+        feedDao.updateFeedValidators(feedId, etag, lastModified)
     suspend fun deleteFeed(feed: Feed) = feedDao.deleteFeed(feed)
     suspend fun updateFeedLastUpdate(feedId: Long, time: Long) = feedDao.updateLastUpdateTime(feedId, time)
     
@@ -109,6 +119,18 @@ class NewsRepository(
     suspend fun deleteOldReadArticles(cutoffTime: Long, keepFavorites: Boolean) =
         articleDao.deleteOldReadArticles(cutoffTime, keepFavorites)
     suspend fun getUnreadCount(): Int = articleDao.getUnreadCount()
+
+    // Reader-only content, kept apart from the feed-owned article body
+    suspend fun getReaderContent(articleId: Long): ReaderContent? =
+        readerContentDao?.getByArticleId(articleId)
+
+    suspend fun saveReaderContent(content: ReaderContent) {
+        readerContentDao?.upsert(content)
+    }
+
+    suspend fun deleteReaderContent(articleId: Long) {
+        readerContentDao?.deleteByArticleId(articleId)
+    }
 }
 
 /** Safe across worker output and retained dialog mutations; never includes the credentialed URL. */

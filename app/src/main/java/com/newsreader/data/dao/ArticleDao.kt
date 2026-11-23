@@ -53,11 +53,15 @@ interface ArticleDao {
      */
     @Query("""
         UPDATE articles SET title = :title, link = :link, description = :description,
-            content = :content, pubDate = :pubDate, author = :author, imageUrl = :imageUrl
+            content = :content, pubDate = :pubDate, author = :author, imageUrl = :imageUrl,
+            enclosureUrl = :enclosureUrl, enclosureType = :enclosureType,
+            externalUrl = :externalUrl,
+            mediaDurationMillis = :mediaDurationMillis
         WHERE guid = :guid AND feedId = :feedId
     """)
     suspend fun updateFetchedMetadata(guid: String, feedId: Long, title: String, link: String,
-        description: String, content: String, pubDate: Long, author: String, imageUrl: String)
+        description: String, content: String, pubDate: Long, author: String, imageUrl: String,
+        enclosureUrl: String, enclosureType: String, externalUrl: String?, mediaDurationMillis: Long)
 
     /**
      * Atomically stores a freshly fetched article: new guids are inserted, known guids are refetched
@@ -88,7 +92,11 @@ interface ArticleDao {
                 content = article.content,
                 pubDate = article.pubDate,
                 author = article.author,
-                imageUrl = article.imageUrl
+                imageUrl = article.imageUrl,
+                enclosureUrl = article.enclosureUrl,
+                enclosureType = article.enclosureType,
+                externalUrl = article.externalUrl,
+                mediaDurationMillis = article.mediaDurationMillis
             )
         }
         return inserted

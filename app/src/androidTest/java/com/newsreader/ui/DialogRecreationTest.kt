@@ -122,10 +122,11 @@ class DialogRecreationTest {
             // The spinner list lives in its own popup window; without naming that root Espresso
             // resolves the activity window, which never takes focus while the popup is up.
             onData(anything()).inRoot(RootMatchers.isPlatformPopup()).atPosition(1).perform(click())
-            // checkRetrieveFullText and checkDownloadAllPictures are deliberately hidden until
-            // their Stage 7/8 implementations land; ReleaseReadinessLayoutTest pins that state.
-            // Only the per-feed control that actually works is driven here.
+            // checkDownloadAllPictures stays hidden until its Stage 8 implementation lands;
+            // ReleaseReadinessLayoutTest pins that state. checkRetrieveFullText is visible because
+            // Stage 7 extraction works, so it is driven here alongside the other live control.
             onView(withId(R.id.checkWifiOnly)).perform(click())
+            onView(withId(R.id.checkRetrieveFullText)).perform(click())
 
             scenario.recreate()
 
@@ -135,7 +136,7 @@ class DialogRecreationTest {
             onView(withId(R.id.categorySpinner))
                 .check(matches(withSpinnerText(containsString("First category"))))
             onView(withId(R.id.checkWifiOnly)).check(matches(isChecked()))
-            onView(withId(R.id.checkRetrieveFullText)).check(matches(not(isDisplayed())))
+            onView(withId(R.id.checkRetrieveFullText)).check(matches(isChecked()))
             onView(withId(R.id.checkDownloadAllPictures)).check(matches(not(isDisplayed())))
         }
     }

@@ -1,0 +1,40 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Media Feed",
+  "feed_url": "https://example.com/media.json",
+  "attachments": [
+    {
+      "url": "https://cdn.example.com/feed-default.mp3",
+      "mime_type": "audio/mpeg",
+      "duration_in_seconds": 65
+    }
+  ],
+  "items": [
+    {
+      "id": "episode-1",
+      "url": "https://example.com/episodes/1",
+      "title": "Episode with its own enclosure",
+      "date_published": "2026-10-01T09:00:00Z",
+      "attachments": [
+        {
+          "url": "https://cdn.example.com/episode-1.mp3",
+          "mime_type": "audio/mpeg",
+          "duration_in_seconds": 3725.5
+        }
+      ]
+    },
+    {
+      "id": "episode-2",
+      "url": "https://example.com/episodes/2",
+      "title": "Episode using the feed-level attachment",
+      "date_published": "2026-10-02T09:00:00Z"
+    },
+    {
+      "id": "video-1",
+      "url": "https://example.com/videos/1",
+      "title": "YouTube entry",
+      "date_published": "2026-10-03T09:00:00Z",
+      "_youtube": { "video_id": "dQw4w9WgXcQ" }
+    }
+  ]
+}

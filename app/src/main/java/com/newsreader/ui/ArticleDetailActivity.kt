@@ -19,8 +19,10 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
+import com.newsreader.data.model.ReaderContent
 import com.newsreader.service.RssParser
 import com.newsreader.service.reader.HtmlSanitizer
+import com.newsreader.service.reader.ReadabilityExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
@@ -118,19 +120,70 @@ class ArticleDetailActivity : AppCompatActivity() {
                 findViewById<android.widget.TextView>(R.id.articleSource).text = feed?.getEffectiveDisplayName() ?: "Unknown"
                 findViewById<android.widget.TextView>(R.id.articleDate).text = formatDate(it.pubDate)
 
-                // Preserve content/description/fetch precedence and store fetched content unchanged.
-                val rawContent = if (it.content.isNotEmpty()) {
-                    it.content
-                } else if (it.description.isNotEmpty()) {
-                    it.description
-                } else if (feed?.retrieveFullText == true && it.link.isNotEmpty()) {
+                // JSON Feed `external_url` means the publisher is pointing at someone else's page rather
+                // than writing about it, so the destination is labelled as external instead of being
+                // presented as this article. The item's own link still opens from the toolbar.
+                val notice = findViewById<android.widget.TextView>(R.id.externalNotice)
+                val external = it.externalUrl?.takeIf { url -> url.isNotBlank() && url != it.link }
+                if (external == null) {
+                    notice.visibility = android.view.View.GONE
+                } else {
+                    val host = external.substringAfter("://", external)
+                        .substringBefore('/')
+                        .substringBefore('?')
+                    notice.text = getString(R.string.external_destination_notice, host)
+                    notice.setOnClickListener { openInBrowser(external) }
+                    notice.visibility = android.view.View.VISIBLE
+                }
+
+                // Existing summary/description wins; only when the feed enables full-text fetching and
+                // supplied no body do we extract a reader document. Reader text lives in its own table
+                // (`reader_content`) and is never written into the feed-owned `content` column.
+                val readerRequested = feed?.retrieveFullText == true &&
+                    it.link.isNotEmpty() && it.content.isEmpty() && it.description.isEmpty()
+                val storedReader = if (readerRequested) {
+                    repository.getReaderContent(it.id)?.html?.takeIf { html -> html.isNotEmpty() }
+                } else {
+                    null
+                }
+                ensureActive()
+
+                val readerHtml = storedReader ?: if (readerRequested) {
                     val fullContent = RssParser().fetchFullContent(it.link)
                     ensureActive()
-                    if (fullContent.isNotEmpty()) repository.updateContent(it.id, fullContent)
-                    fullContent
+                    if (fullContent.isEmpty()) {
+                        null
+                    } else {
+                        val document = withContext(Dispatchers.Default) {
+                            ReadabilityExtractor.extract(fullContent, it.link)
+                        }
+                        ensureActive()
+                        if (document == null || document.html.isEmpty()) {
+                            null
+                        } else {
+                            // Persist only the sanitized extraction, never the original page HTML.
+                            repository.saveReaderContent(
+                                ReaderContent(
+                                    articleId = it.id,
+                                    title = document.title,
+                                    byline = document.byline,
+                                    html = document.html,
+                                    fetchedAt = System.currentTimeMillis()
+                                )
+                            )
+                            ensureActive()
+                            document.html
+                        }
+                    }
                 } else {
-                    it.description
+                    null
                 }
+
+                // Fallback chain: reader HTML -> summary -> description -> explicit empty state.
+                val rawContent = readerHtml
+                    ?: it.content.takeIf { body -> body.isNotEmpty() }
+                    ?: it.description.takeIf { body -> body.isNotEmpty() }
+                    ?: noArticleTextBody(it.link)
                 val sanitized = withContext(Dispatchers.Default) {
                     HtmlSanitizer.sanitize(rawContent, it.link)
                 }
@@ -181,6 +234,21 @@ class ArticleDetailActivity : AppCompatActivity() {
 
         val date = java.util.Date(timestamp)
         return java.text.SimpleDateFormat("MMM dd, yyyy 'at' HH:mm", java.util.Locale.getDefault()).format(date)
+    }
+
+    /**
+     * Explicit empty state when no reader text, summary or description exists. The original-page link
+     * is embedded in the content so the escape hatch stays visible after scrolling; the toolbar's
+     * open-in-browser action remains available as well.
+     */
+    private fun noArticleTextBody(link: String): String {
+        val safeLink = HtmlSanitizer.validatedArticleUrl(link)
+        val openAction = if (safeLink != null) {
+            "<p><a href=\"$safeLink\">Open original page</a></p>"
+        } else {
+            ""
+        }
+        return "<p>No article text is available for this article.</p>$openAction"
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {

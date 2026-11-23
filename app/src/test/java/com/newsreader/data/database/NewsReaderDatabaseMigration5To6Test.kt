@@ -69,7 +69,13 @@ class NewsReaderDatabaseMigration5To6Test {
                 migrated.lastSyncAttemptTime
             )
             assertNull(migrated.lastSyncError)
-            assertEquals("the file must actually be at version 6", 6, userVersion())
+            // Later stages append migrations to the same registered list, so the file has to reach the end
+            // of that chain; Room validates every migrated table against the entities when it opens.
+            assertEquals(
+                "the file must actually be migrated through the registered chain",
+                NewsReaderDatabase.MIGRATIONS.maxOf { it.endVersion },
+                userVersion()
+            )
 
             // The column is only real if the DAO can write it, which also proves the table was altered
             // in place rather than recreated without the rest of the row.

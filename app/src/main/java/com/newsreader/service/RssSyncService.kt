@@ -3,6 +3,7 @@ package com.newsreader.service
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.util.Log
 import com.newsreader.data.model.Feed
 import com.newsreader.data.prefs.SettingsRepository
@@ -90,7 +91,24 @@ object RssSyncService {
     ): FeedSyncOutcome = withContext(Dispatchers.IO) {
         val attemptedAt = System.currentTimeMillis()
         try {
+            // Seed the conditional request with what the last successful fetch stored, so an unchanged
+            // document comes back as a body-less 304 instead of being downloaded again.
+            parser.currentValidators = FetchValidators(feed.etag, feed.lastModified)
             val (parsedFeed, articles) = parser.parseFeed(feed.url, feed.id)
+            val fetch = parser.lastFetch
+
+            if (fetch?.notModified == true) {
+                // 304: the document is byte-for-byte the one we already stored. Persist only the
+                // validators (a server may rotate an ETag on 304); no article, timestamp or error field
+                // is written, so the last good state stays exactly as it was.
+                repository.updateFeedValidators(feed.id, fetch.etag, fetch.lastModified)
+                return@withContext FeedSyncOutcome.Synced(
+                    insertedArticleIds = emptyList(),
+                    feedId = feed.id,
+                    displayName = feed.getEffectiveDisplayName(),
+                    isInitialImport = false
+                )
+            }
 
             if (parsedFeed == null) {
                 return@withContext FeedSyncOutcome.Failed(
@@ -114,6 +132,9 @@ object RssSyncService {
                     description = parsedFeed.description,
                     lastUpdateTime = attemptedAt
                 )
+                // Store the validators observed by this 200 so the next request can be conditional.
+                // A legacy/mocked parser that never sets lastFetch must leave the columns untouched.
+                fetch?.let { repository.updateFeedValidators(feed.id, it.etag, it.lastModified) }
                 FeedSyncOutcome.Synced(insertedIds, savedFeed.id, savedFeed.getEffectiveDisplayName(), isInitialImport)
             }
         } catch (cancelled: CancellationException) {
@@ -156,15 +177,32 @@ object RssSyncService {
     ): FeedSyncOutcome.Failed =
         FeedSyncOutcome.Failed(FeedSyncFailure(feed.id, feed.name, message, kind))
 
-    private fun isNetworkAvailable(context: Context): Boolean {
+    /**
+     * `activeNetwork` is API 23 and the app supports API 21, so the legacy `NetworkInfo` query has to
+     * stay: reaching for the modern one first throws `NoSuchMethodError` on the oldest devices, which
+     * turns every scheduled sync into a crash rather than a skipped refresh.
+     */
+    internal fun isNetworkAvailable(context: Context): Boolean {
         val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            @Suppress("DEPRECATION")
+            val info = connectivityManager.activeNetworkInfo ?: return false
+            @Suppress("DEPRECATION")
+            return info.isConnected && info.isAvailable
+        }
         val network = connectivityManager.activeNetwork ?: return false
         val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun isWifiConnected(context: Context): Boolean {
+    internal fun isWifiConnected(context: Context): Boolean {
         val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            @Suppress("DEPRECATION")
+            val wifi = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_WIFI) ?: return false
+            @Suppress("DEPRECATION")
+            return wifi.isConnected
+        }
         val network = connectivityManager.activeNetwork ?: return false
         val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
         return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)

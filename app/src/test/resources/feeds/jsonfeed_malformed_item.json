@@ -1,0 +1,24 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Partly Broken Feed",
+  "feed_url": "https://example.com/partly.json",
+  "items": [
+    {
+      "id": "good-1",
+      "url": "https://example.com/good-1",
+      "title": "A good entry",
+      "date_published": "2026-08-01T00:00:00Z"
+    },
+    {
+      "id": { "not": "a string" },
+      "url": 123,
+      "title": ["also", "wrong"]
+    },
+    {
+      "id": "good-2",
+      "url": "https://example.com/good-2",
+      "title": "Another good entry",
+      "date_published": "2026-08-02T00:00:00Z"
+    }
+  ]
+}

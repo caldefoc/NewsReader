@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
     id 'kotlin-android'
     id 'kotlin-kapt'
+    // Applied through the root buildscript classpath so the plugin resolver stays offline-friendly.
+    id 'org.jetbrains.kotlin.plugin.serialization'
 }
 
 // Release signing comes from the environment or an untracked keystore.properties in the repository
@@ -144,6 +146,9 @@ dependencies {
     // RSS transport and parsing
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'org.jsoup:jsoup:1.16.1'
+    // JSON Feed 1.0/1.1 support (Stage 7.1). 1.6.3 is built against Kotlin 1.9 metadata and is
+    // forward-compatible with the 2.0.21 compiler already on this branch.
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3'
     
     // Preferences
     implementation 'androidx.preference:preference-ktx:1.2.0'

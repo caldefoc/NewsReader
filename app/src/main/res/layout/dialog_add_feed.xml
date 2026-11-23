@@ -1,90 +1,96 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Scrollable because the dialog is shorter than its content in landscape: without this the
+     category spinner and the per-feed checkboxes sit below the clip and cannot be reached. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="16dp">
+    android:layout_height="wrap_content">
 
-    <com.google.android.material.textfield.TextInputLayout
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp">
+        android:orientation="vertical"
+        android:padding="16dp">
 
-        <EditText
-            android:id="@+id/feedName"
+        <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Feed Name (from RSS)"
-            android:inputType="text" />
+            android:layout_marginBottom="8dp">
 
-    </com.google.android.material.textfield.TextInputLayout>
+            <EditText
+                android:id="@+id/feedName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Feed Name (from RSS)"
+                android:inputType="text" />
 
-    <com.google.android.material.textfield.TextInputLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp">
+        </com.google.android.material.textfield.TextInputLayout>
 
-        <EditText
-            android:id="@+id/feedDisplayName"
+        <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Display Name (optional, shown in app)"
-            android:inputType="text" />
+            android:layout_marginBottom="8dp">
 
-    </com.google.android.material.textfield.TextInputLayout>
+            <EditText
+                android:id="@+id/feedDisplayName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Display Name (optional, shown in app)"
+                android:inputType="text" />
 
-    <com.google.android.material.textfield.TextInputLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp">
+        </com.google.android.material.textfield.TextInputLayout>
 
-        <EditText
-            android:id="@+id/feedUrl"
+        <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Feed URL"
-            android:inputType="textUri" />
+            android:layout_marginBottom="8dp">
 
-    </com.google.android.material.textfield.TextInputLayout>
+            <EditText
+                android:id="@+id/feedUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Feed URL"
+                android:inputType="textUri" />
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Category"
-        android:textAppearance="@style/TextAppearance.AppCompat.Caption"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="4dp" />
+        </com.google.android.material.textfield.TextInputLayout>
 
-    <Spinner
-        android:id="@+id/categorySpinner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Category"
+            android:textAppearance="@style/TextAppearance.AppCompat.Caption"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="4dp" />
 
-    <!-- Intentionally hidden until their implementations land (plan Stage 2: hide rather than
-         present nonfunctional controls). downloadAllPictures has no consumer that fetches
-         images, and retrieveFullText currently injects raw whole-page HTML into the content
-         column. ReleaseReadinessLayoutTest.unsupportedPerFeedControlsAreHidden pins this state;
-         enable these controls together with their Stage 7 / Stage 8 implementations.
-    -->
-    <CheckBox
-        android:id="@+id/checkRetrieveFullText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Retrieve full article text"
-        android:visibility="gone"
-        android:layout_marginTop="12dp" />
+        <Spinner
+            android:id="@+id/categorySpinner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
 
-    <CheckBox
-        android:id="@+id/checkDownloadAllPictures"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Download all pictures"
-        android:visibility="gone" />
+        <!-- Stage 7 replaced the old raw-HTML injection with Readability-style extraction into its own
+             reader_content column, so this control now does what it says and hiding it would be the lie:
+             a working setting the user cannot reach. downloadAllPictures stays hidden until Stage 8
+             gives it a consumer that actually fetches images. ReleaseReadinessLayoutTest pins both.
+        -->
+        <CheckBox
+            android:id="@+id/checkRetrieveFullText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Retrieve full article text"
+            android:layout_marginTop="12dp" />
 
-    <CheckBox
-        android:id="@+id/checkWifiOnly"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="WiFi only update" />
+        <CheckBox
+            android:id="@+id/checkDownloadAllPictures"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Download all pictures"
+            android:visibility="gone" />
 
-</LinearLayout>
+        <CheckBox
+            android:id="@+id/checkWifiOnly"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="WiFi only update" />
+
+    </LinearLayout>
+
+</ScrollView>

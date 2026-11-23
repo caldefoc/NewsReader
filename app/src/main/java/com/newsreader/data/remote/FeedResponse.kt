@@ -3,8 +3,19 @@ package com.newsreader.data.remote
 import okhttp3.MediaType
 import java.io.IOException
 
-/** Fully consumed, decompressed and size-checked body. Contains no request URL. */
-class FeedResponse internal constructor(val bytes: ByteArray, val contentType: MediaType) {
+/**
+ * Fully consumed, decompressed and size-checked body, plus the cache validators the server returned.
+ *
+ * A `304 Not Modified` has no body: [bytes] is empty, [notModified] is true, and [etag]/[lastModified]
+ * carry whatever the server chose to resend. Contains no request URL, so it is safe to retain.
+ */
+class FeedResponse internal constructor(
+    val bytes: ByteArray,
+    val contentType: MediaType,
+    val etag: String? = null,
+    val lastModified: String? = null,
+    val notModified: Boolean = false
+) {
     fun text(): String = bytes.toString(contentType.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
 }
 
