@@ -40,6 +40,7 @@ class ArticleDetailActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_article_detail)
+        applyEdgeToEdge(R.id.root, R.id.appBarLayout)
         
         repository = (application as NewsReaderApplication).repository
         articleId = intent.getLongExtra("article_id", -1)

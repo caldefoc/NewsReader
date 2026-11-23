@@ -41,6 +41,7 @@ class ManageFeedsActivity : AppCompatActivity() {
 
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_manage_list)
+        applyEdgeToEdge(R.id.root, R.id.appBarLayout)
 
         repository = (application as NewsReaderApplication).repository
 

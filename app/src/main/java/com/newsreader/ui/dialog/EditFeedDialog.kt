@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.content.DialogInterface
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
@@ -82,6 +83,9 @@ class EditFeedDialog : DialogFragment() {
 
     override fun onStart() {
         super.onStart()
+        // Resize the dialog window around the IME: with targetSdk 36 the platform no longer does
+        // this implicitly, and the name/URL fields sit at the top of a wrapped-height dialog.
+        dialog?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val alertDialog = dialog as? AlertDialog ?: return
         alertDialog.getButton(DialogInterface.BUTTON_POSITIVE).apply {
             isEnabled = feed != null && pendingOperationId == null

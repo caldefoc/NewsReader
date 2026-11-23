@@ -8,24 +8,22 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 - **Feed Management**: Add, edit, and delete RSS feeds
 - **Categories**: Organize feeds into categories
 - **Article List**: View articles sorted by date (newest/oldest)
-- **Article Detail**: Full article view with images and hyperlinks
+- **Article Detail**: Sanitized article text with images and hyperlinks
 - **Read/Unread**: Mark articles as read or unread
-- **Favorites**: Star articles and feeds for quick access
-- **Sharing**: Share articles to social media, email, etc.
-- **In-App Browser**: View articles within the app
-- **External Browser**: Open articles in phone browser
+- **Favorites**: Star articles for quick access
+- **Sharing**: Share article titles and links to other apps
+- **External Browser**: Open article links in the device browser
 
 ### Settings & Preferences
 - **Dark/Light Mode**: Toggle between themes
-- **OPML Import/Export**: Import and export feed lists
+- **OPML Import/Export**: Import and export feed lists through the system file picker
 - **Update Settings**: 
   - Update interval (15 min to 24 hours)
   - Update on app start
   - WiFi-only updates
 - **Notifications**: 
-  - Enable/disable notifications
-  - Sound settings
-  - Vibration settings
+  - Enable/disable local notifications
+  - Sound and vibration are managed in Android's notification settings
 - **Cache Management**:
   - Keep read items (1 day to 4 weeks or never)
   - Keep favorited items
@@ -33,9 +31,15 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 - **Feed Settings** (per feed):
   - WiFi-only update
 
+### Not in 1.0
+
+Full-text extraction, explicit offline downloads, image caching, and in-app search belong to later
+stages and are not offered by this build.
+
 ### Technical Features
 - **Database**: Room database for local storage
 - **Material Design**: Modern UI following Material Design guidelines
+- **Toolchain**: compileSdk/targetSdk 36, minSdk 21 with core library desugaring
 
 ## Requirements
 
@@ -46,19 +50,19 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 ## Installation
 
 1. Clone the repository
-2. Open in Android Studio
+2. Open in Android Studio (JDK 21; the unit tests need a Java 21 test JVM to run the API 36 image)
 3. Sync Gradle files
 4. Build and run
 
 ## Usage
 
-1. **Add Feeds**: Go to Settings → Add Feed, enter feed name and URL
-2. **Create Categories**: Go to Settings → Add Category
+1. **Add Feeds**: Go to Settings → Manage Feeds, then tap + and enter the feed name and URL
+2. **Create Categories**: Go to Settings → Manage Categories
 3. **Assign Feeds to Categories**: Edit a feed and select a category
-4. **Read Articles**: Tap on any article to view full content
+4. **Read Articles**: Tap on any article to view its content
 5. **Mark as Read**: Articles are automatically marked as read when opened
 6. **Favorite Articles**: Tap the star icon on any article
-7. **Filter Articles**: Use the filter chips (All, Newest, Oldest, Favorites)
+7. **Filter Articles**: Use the filter chips (All, Unread, Favorites, Newest, Oldest)
 8. **Refresh**: Use the refresh button in the menu to fetch new articles
 
 ## Project Structure
@@ -71,24 +75,48 @@ app/
 │   │   │   ├── dao/          # Room DAOs
 │   │   │   ├── database/     # Database setup
 │   │   │   ├── model/        # Data models
+│   │   │   ├── prefs/        # Typed preference access
+│   │   │   ├── remote/       # HTTPS feed transport
 │   │   │   └── repository/   # Repository pattern
 │   │   ├── receiver/         # Broadcast receivers
-│   │   ├── service/          # Services (RSS parsing, sync, etc.)
-│   │   └── ui/               # Activities, fragments, adapters
+│   │   ├── service/          # RSS parsing, sync, notifications, reader sanitizing
+│   │   ├── ui/               # Activities, fragments, adapters, dialogs
+│   │   └── work/             # WorkManager scheduling and cleanup
 │   └── res/                  # Resources (layouts, strings, etc.)
 ```
 
 ## Dependencies
 
-- AndroidX libraries
-- Room Database
+- AndroidX libraries (AppCompat, Lifecycle, WorkManager, Room, RecyclerView)
 - Material Components
-- RSS Parser
-- Glide (image loading)
-- WorkManager (feed operations)
+- OkHttp (HTTPS transport)
+- Jsoup (HTML sanitizing)
+- Room Database
+- Glide is currently declared but has no production image loader in 1.0
+
+## Building and releasing
+
+```bash
+./gradlew testDebugUnitTest lintDebug assembleDebug
+./gradlew lintRelease bundleRelease
+```
+
+Release shrinking and resource shrinking are enabled for the release build type. Signing credentials
+are read from environment variables or an untracked `keystore.properties` in the repository root:
+
+- `NEWSREADER_KEYSTORE_FILE`
+- `NEWSREADER_KEYSTORE_PASSWORD`
+- `NEWSREADER_KEY_ALIAS`
+- `NEWSREADER_KEY_PASSWORD`
+
+The equivalent `keystore.properties` keys are `storeFile`, `storePassword`, `keyAlias`, and
+`keyPassword`. Neither the keystore nor the properties file is committed. Without them, the release
+bundle is produced unsigned; the owner signs it for Play upload.
 
 ## Privacy notes
 
+- The app contains no analytics, advertising, crash-reporting, or attribution SDKs. Feed and article
+  requests go directly to the addresses the user adds, over HTTPS; cleartext HTTP is blocked.
 - OPML exports contain your feed subscriptions only, never article history. Feed URLs can embed
   credentials or query tokens, and those appear verbatim in exported OPML files.
 - Android cloud backup and device transfer include the app database (`newsreader_database`, article
@@ -96,6 +124,12 @@ app/
   and the legacy `settings.xml`. Anything in those files, including credential-bearing feed URLs,
   travels with the backup.
 - Backups are handled by Android's backup transport; the app does not add its own encryption.
+- The full policy shipped in the About screen is in [docs/privacy-policy.md](docs/privacy-policy.md).
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md). Play listing drafts live in
+[docs/play-store-listing.md](docs/play-store-listing.md).
 
 ## License
 
