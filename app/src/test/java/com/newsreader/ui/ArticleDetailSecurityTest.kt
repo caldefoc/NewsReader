@@ -387,4 +387,27 @@ class ArticleDetailSecurityTest {
         c.get().onBackPressedDispatcher.onBackPressed()
         assertTrue(c.get().isFinishing)
     }
+
+    @Test fun externalDestinationIsLabelledAndOpensItsOwnTarget() {
+        article = article.copy(externalUrl = "https://elsewhere.example/post?a=1")
+        val c = launch(); awaitLoad(web(c))
+        val notice = c.get().findViewById<TextView>(R.id.externalNotice)
+        assertEquals(android.view.View.VISIBLE, notice.visibility)
+        assertTrue("host must be shown, was: ${notice.text}", notice.text.toString().contains("elsewhere.example"))
+        assertFalse("the notice labels the destination, it does not dump the url",
+            notice.text.toString().contains("/post?a=1"))
+        notice.performClick()
+        val started = shadowOf(c.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started?.action)
+        assertEquals("https://elsewhere.example/post?a=1", started?.dataString)
+    }
+
+    @Test fun absentOrDuplicateExternalDestinationLeavesTheNoticeHidden() {
+        listOf(null, "", article.link).forEach { external ->
+            article = article.copy(externalUrl = external)
+            val c = launch(); awaitLoad(web(c))
+            assertEquals("externalUrl=$external", android.view.View.GONE,
+                c.get().findViewById<TextView>(R.id.externalNotice).visibility)
+        }
+    }
 }

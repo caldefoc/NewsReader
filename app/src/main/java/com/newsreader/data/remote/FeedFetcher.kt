@@ -81,6 +81,9 @@ class FeedFetcher internal constructor(
 
             val status = hop.retryStatus
             if (status != null) {
+                // OkHttp answers a 503 carrying a short Retry-After with a follow-up inside the same
+                // Call, so that send counts against the one retry instead of stacking beneath it.
+                if (hop.transportRetried) retries++
                 // At most one automatic retry for 429/503. The wait honours Retry-After but is clamped
                 // so a hostile server cannot pin the caller for an hour.
                 if (retries < MAX_AUTO_RETRIES && status in RETRY_STATUSES) {
@@ -102,7 +105,8 @@ class FeedFetcher internal constructor(
         val document: FeedResponse? = null,
         val location: String? = null,
         val retryStatus: Int? = null,
-        val retryAfterMillis: Long? = null
+        val retryAfterMillis: Long? = null,
+        val transportRetried: Boolean = false
     )
 
     private suspend fun request(
@@ -139,10 +143,16 @@ class FeedFetcher internal constructor(
                                     notModified = true
                                 )
                             )
-                            it.code in REDIRECT_CODES -> Hop(location = it.header("Location"))
+                            // An absent Location stays an empty string rather than null so the loop below
+                            // treats it as the redirect it is, and the policy rejects it as an invalid
+                            // target instead of falling through as an unclassified status.
+                            it.code in REDIRECT_CODES -> Hop(location = it.header("Location").orEmpty())
                             it.code in RETRY_STATUSES -> Hop(
                                 retryStatus = it.code,
-                                retryAfterMillis = parseRetryAfterMillis(it.header("Retry-After"))
+                                retryAfterMillis = parseRetryAfterMillis(it.header("Retry-After")),
+                                // A follow-up send from the transport is recorded as the prior response
+                                // of the one handed back, which is the only visible trace it leaves.
+                                transportRetried = it.priorResponse != null
                             )
                             else -> {
                                 if (!it.isSuccessful) throw FeedFetchException(FeedFetchException.Reason.HTTP_STATUS, it.code)

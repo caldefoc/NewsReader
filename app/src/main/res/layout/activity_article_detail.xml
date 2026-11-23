@@ -66,6 +66,18 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/externalNotice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="8dp"
+        android:padding="8dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:textAppearance="@style/TextAppearance.AppCompat.Body2"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/offlineStatusText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

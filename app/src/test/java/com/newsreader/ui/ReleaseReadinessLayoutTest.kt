@@ -149,13 +149,19 @@ class ReleaseReadinessLayoutTest {
         }
     }
 
+    /**
+     * The pair is asserted separately because they moved in opposite directions: Stage 7 shipped real
+     * full-text extraction, so hiding `checkRetrieveFullText` would strand a working setting, while
+     * `checkDownloadAllPictures` still has no image-fetching consumer and must stay out of the UI.
+     */
     @Test
-    fun unsupportedPerFeedControlsAreHidden() {
+    fun perFeedControlsMatchTheirImplementations() {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val view = LayoutInflater.from(activity).inflate(R.layout.dialog_add_feed, null)
                 assertEquals(
-                    View.GONE,
+                    "retrieveFullText extracts reader_content, so it must be reachable",
+                    View.VISIBLE,
                     view.findViewById<CheckBox>(R.id.checkRetrieveFullText).visibility
                 )
                 assertEquals(

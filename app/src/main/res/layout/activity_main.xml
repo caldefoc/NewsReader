@@ -69,7 +69,7 @@
                     android:layout_height="48dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:src="@android:drawable/arrow_down_float"
-                    android:tint="?attr/colorPrimary"
+                    app:tint="?attr/colorPrimary"
                     android:contentDescription="Select Feed or Category"
                     android:scaleType="center" />
 

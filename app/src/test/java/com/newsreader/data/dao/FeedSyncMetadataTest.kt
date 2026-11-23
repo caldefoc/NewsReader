@@ -106,4 +106,21 @@ class FeedSyncMetadataTest {
         assertEquals("", remaining.description)
         assertEquals(0L, remaining.lastUpdateTime)
     }
+
+    @Test
+    fun editingAFeedKeepsTheValidatorsSoTheNextRefreshStillRevalidates() = runBlocking {
+        val feedId = feedDao.insertFeed(Feed(name = "Original name", url = "https://example.com/rss"))
+        feedDao.updateFeedValidators(feedId, etag = "\"v7\"", lastModified = "Wed, 21 Oct 2015 07:28:00 GMT")
+
+        // The edit dialog rebuilds the entity from a copy of the stored row; if the rename ever writes
+        // a fresh Feed instead, the revalidation headers silently disappear and every refresh pays for a
+        // full document again.
+        val stored = feedDao.getFeedById(feedId)!!
+        feedDao.updateFeed(stored.copy(name = "Renamed feed", displayName = "Renamed"))
+
+        val edited = feedDao.getFeedById(feedId)!!
+        assertEquals("Renamed feed", edited.name)
+        assertEquals("\"v7\"", edited.etag)
+        assertEquals("Wed, 21 Oct 2015 07:28:00 GMT", edited.lastModified)
+    }
 }
