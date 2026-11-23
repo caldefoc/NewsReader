@@ -189,14 +189,21 @@ class SettingsOpmlSafTest {
             fragment.findPreference<Preference>("export_opml")!!.performClick()
             val exportPicker = shadowOf(activity).peekNextStartedActivityForResult()!!
             shadowOf(activity).receiveResult(exportPicker.intent, Activity.RESULT_OK, Intent().setData(uri))
-            idleUntil("a failed export must still be reported") { ShadowToast.shownToastCount() > 0 }
+            // The provider rejection surfaces from the IO-dispatched write, and the first resolver
+            // round trip of the suite is slower than the steady-state one, so this pair waits longer
+            // than the helper's default.
+            idleUntil("a failed export must still be reported", PROVIDER_FAILURE_TIMEOUT_MS) {
+                ShadowToast.shownToastCount() > 0
+            }
             assertGenericFailure(ShadowToast.getTextOfLatestToast(), "export", secret)
 
             ShadowToast.reset()
             fragment.findPreference<Preference>("import_opml")!!.performClick()
             val importPicker = shadowOf(activity).peekNextStartedActivityForResult()!!
             shadowOf(activity).receiveResult(importPicker.intent, Activity.RESULT_OK, Intent().setData(uri))
-            idleUntil("a failed import must still be reported") { ShadowToast.shownToastCount() > 0 }
+            idleUntil("a failed import must still be reported", PROVIDER_FAILURE_TIMEOUT_MS) {
+                ShadowToast.shownToastCount() > 0
+            }
             assertGenericFailure(ShadowToast.getTextOfLatestToast(), "import", secret)
         }
     }
@@ -271,5 +278,9 @@ class SettingsOpmlSafTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    private companion object {
+        const val PROVIDER_FAILURE_TIMEOUT_MS = 20_000L
     }
 }

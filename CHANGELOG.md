@@ -35,7 +35,8 @@ documentation aligned with the shipped behavior.
 
 ### Platform and release
 
-- compileSdk/targetSdk 36 with JDK 17, AGP 8.13.x, Gradle 8.13, and Kotlin 2.0.21.
+- compileSdk/targetSdk 36 with JDK 21, AGP 8.13.x, Gradle 8.13, and Kotlin 2.0.21. JDK 21 is required
+  for the unit tests: Robolectric only runs the API 36 `android-all` image on a Java 21 test JVM.
 - Edge-to-edge layout on every activity: system-bar, display-cutout, and IME insets are consumed
   instead of hardcoded offsets; predictive back is enabled.
 - Release builds enable R8 code shrinking and resource shrinking; lint blocks release builds on
