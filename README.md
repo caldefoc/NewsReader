@@ -6,6 +6,12 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 
 ### Main Features
 - **Feed Management**: Add, edit, and delete RSS feeds
+- **Feed Formats**: RSS 2.0, Atom, RDF and JSON Feed 1.1, including JSON Feed attachments and
+  `external_url` items, which are labelled as external destinations rather than the article itself
+- **Conditional Requests**: `ETag` and `Last-Modified` validators are stored per feed and re-sent, so an
+  unchanged feed answers `304`; `429`/`503` wait for `Retry-After` and retry once
+- **Full Article Text**: When a feed publishes only a summary, the reader extraction can pull the article
+  body from the page, sanitize it, and store it separately for offline re-reading (per-feed option)
 - **Categories**: Organize feeds into categories
 - **Article List**: View articles sorted by date (newest/oldest)
 - **Article Detail**: Sanitized article text with images and hyperlinks
@@ -30,11 +36,12 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
   - Manual cleanup of read articles
 - **Feed Settings** (per feed):
   - WiFi-only update
+  - Retrieve full article text (used when the feed publishes no article body)
 
 ### Not in 1.0
 
-Full-text extraction, explicit offline downloads, image caching, and in-app search belong to later
-stages and are not offered by this build.
+Explicit offline downloads, image caching, and in-app search belong to later stages and are not offered
+by this build.
 
 ### Technical Features
 - **Database**: Room database for local storage
@@ -89,8 +96,9 @@ app/
 
 - AndroidX libraries (AppCompat, Lifecycle, WorkManager, Room, RecyclerView)
 - Material Components
-- OkHttp (HTTPS transport)
-- Jsoup (HTML sanitizing)
+- OkHttp (HTTPS transport, conditional requests)
+- kotlinx-serialization (JSON Feed documents)
+- Jsoup (reader extraction and HTML sanitizing)
 - Room Database
 - Glide is currently declared but has no production image loader in 1.0
 

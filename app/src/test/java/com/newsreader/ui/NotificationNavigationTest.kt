@@ -86,8 +86,7 @@ class NotificationNavigationTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java, target(1, 2, 2)).setup().visible()
         try {
             val activity = controller.get()
-            settle()
-            assertEquals(setOf(1L, 2L), displayedFeeds(activity))
+            awaitDisplayedFeeds(activity, setOf(1L, 2L))
             assertEquals("Updated feeds", activity.supportActionBar!!.subtitle.toString())
             assertEquals(ArticleQuery.Filter.ALL, viewModel(activity).query.value.filter)
             viewModel(activity).setSource(ArticleQuery.Source.Feed(3))
@@ -111,7 +110,7 @@ class NotificationNavigationTest {
             settle()
             assertNotSame(original, controller.get())
             assertEquals(ArticleQuery.Source.Feeds(listOf(1, 2)), viewModel(controller.get()).query.value.source)
-            assertEquals(setOf(1L, 2L), displayedFeeds(controller.get()))
+            awaitDisplayedFeeds(controller.get(), setOf(1L, 2L))
             assertEquals("Updated feeds", controller.get().supportActionBar!!.subtitle.toString())
         } finally { controller.pause().stop().destroy() }
     }
@@ -130,10 +129,10 @@ class NotificationNavigationTest {
             assertTrue(activity.findViewById<Chip>(R.id.filterAll).isChecked)
             assertFalse(activity.findViewById<Chip>(R.id.filterFavorites).isChecked)
             assertEquals("Source 3", activity.supportActionBar!!.subtitle.toString())
-            assertEquals(setOf(3L), displayedFeeds(activity))
+            awaitDisplayedFeeds(activity, setOf(3L))
             controller.newIntent(target(1, 2))
             settle()
-            assertEquals(setOf(1L, 2L), displayedFeeds(activity))
+            awaitDisplayedFeeds(activity, setOf(1L, 2L))
             assertEquals("Updated feeds", activity.supportActionBar!!.subtitle.toString())
         } finally { controller.pause().stop().destroy() }
     }
@@ -228,4 +227,19 @@ class NotificationNavigationTest {
         .apply { isAccessible = true }.get(activity) as ArticleListViewModel
     private fun displayedFeeds(activity: MainActivity): Set<Long> =
         (activity.findViewById<RecyclerView>(R.id.articlesRecyclerView).adapter as ArticleAdapter).currentList.map { it.feedId }.toSet()
+
+    /**
+     * The rows arrive from a Room query on a background dispatcher, so idling the main looper alone can
+     * read the adapter before the new list is submitted. Under full-suite load that window widens and
+     * the assertion sees the previous selection's rows, which is a test-harness race, not a navigation bug.
+     */
+    private fun awaitDisplayedFeeds(activity: MainActivity, expected: Set<Long>) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (displayedFeeds(activity) != expected && System.currentTimeMillis() < deadline) {
+            settle()
+            Thread.sleep(10)
+        }
+        settle()
+        assertEquals(expected, displayedFeeds(activity))
+    }
 }

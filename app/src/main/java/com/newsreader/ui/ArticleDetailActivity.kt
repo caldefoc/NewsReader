@@ -120,6 +120,22 @@ class ArticleDetailActivity : AppCompatActivity() {
                 findViewById<android.widget.TextView>(R.id.articleSource).text = feed?.getEffectiveDisplayName() ?: "Unknown"
                 findViewById<android.widget.TextView>(R.id.articleDate).text = formatDate(it.pubDate)
 
+                // JSON Feed `external_url` means the publisher is pointing at someone else's page rather
+                // than writing about it, so the destination is labelled as external instead of being
+                // presented as this article. The item's own link still opens from the toolbar.
+                val notice = findViewById<android.widget.TextView>(R.id.externalNotice)
+                val external = it.externalUrl?.takeIf { url -> url.isNotBlank() && url != it.link }
+                if (external == null) {
+                    notice.visibility = android.view.View.GONE
+                } else {
+                    val host = external.substringAfter("://", external)
+                        .substringBefore('/')
+                        .substringBefore('?')
+                    notice.text = getString(R.string.external_destination_notice, host)
+                    notice.setOnClickListener { openInBrowser(external) }
+                    notice.visibility = android.view.View.VISIBLE
+                }
+
                 // Existing summary/description wins; only when the feed enables full-text fetching and
                 // supplied no body do we extract a reader document. Reader text lives in its own table
                 // (`reader_content`) and is never written into the feed-owned `content` column.

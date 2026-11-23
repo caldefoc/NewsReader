@@ -117,6 +117,9 @@ class SettingsOpmlSafTest {
             awaitExported(uri, listOf(feed.url))
             val parsed = provider.fileFor(uri).inputStream().use { OpmlManager.parseOpml(it) }
             assertEquals(listOf(feed.url), parsed.feeds.map { it.url })
+            // The summary is posted to the main looper after the document is written, so a finished
+            // export does not yet prove the user was told about it.
+            idleUntil("the export must report itself") { ShadowToast.shownToastCount() > 0 }
             val toast = ShadowToast.getTextOfLatestToast()
             assertTrue("export success must be reported: $toast", toast.contains("exported", ignoreCase = true))
             assertFalse("export must not claim a Downloads path: $toast", toast.contains("Downloads"))
@@ -143,6 +146,7 @@ class SettingsOpmlSafTest {
             idleUntil("import must store the picked document's feeds") {
                 runBlocking { repository.getAllFeedsSync() }.any { it.url == "https://ars.example.com/rss" }
             }
+            idleUntil("the existing import summary must be shown") { ShadowToast.shownToastCount() > 0 }
             val toast = ShadowToast.getTextOfLatestToast()
             assertTrue("the existing import summary must be shown: $toast", toast.startsWith("Imported 1, skipped 0, failed 0"))
         }

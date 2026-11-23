@@ -37,13 +37,15 @@ taken from the shipped code (see `docs/privacy-policy.md` and the Stage 6 audit)
 > • No advertising, analytics, or tracking SDKs
 > • Feed requests go directly from your device to the sites you choose, over HTTPS
 > • Article scripts are removed before reading, and links open in your browser
+> • For feeds you choose, the full article text is fetched and cleaned up on your device instead of
+>   sending you to the publisher's page
 > • Optional local notifications when new articles arrive
 > • Dark mode, configurable update interval, and a Wi-Fi-only update option
 >
 > Requires Android 5.0 (API 21) or newer. An internet connection is needed to refresh feeds.
 
-Do not add claims about full-text extraction, offline downloads, search, widgets, or podcast
-playback: none of these exist in 1.0.
+Do not add claims about offline downloads, search, widgets, or podcast playback: none of these exist
+in 1.0.
 
 ## Content rating questionnaire (suggested answers)
 
