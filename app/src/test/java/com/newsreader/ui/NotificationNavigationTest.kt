@@ -15,6 +15,7 @@ import com.newsreader.service.FeedSyncOutcome
 import com.newsreader.service.NotificationService
 import com.newsreader.service.SyncResult
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import com.google.android.material.chip.Chip
@@ -43,6 +44,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -206,7 +208,7 @@ class NotificationNavigationTest {
                 advanceUntilIdle()
                 settle()
                 assertNotSame(activity, controller.get())
-                assertEquals("Article 2", controller.get().findViewById<TextView>(R.id.articleTitle).text.toString())
+                awaitTitle(controller, "Article 2")
                 assertFalse("recreation must preserve explicit Mark unread", realRepository.getArticleById(articleId)!!.isRead)
             } finally { controller.pause().stop().destroy() }
         } finally { database.close() }
@@ -241,5 +243,25 @@ class NotificationNavigationTest {
         }
         settle()
         assertEquals(expected, displayedFeeds(activity))
+    }
+
+    /**
+     * The recreated header is painted by a coroutine that also waits on the download table, so the title
+     * can lag the scheduler's idle point by a real-time slice. Polling keeps the assertion about state
+     * rather than about how fast this machine happens to be.
+     */
+    private suspend fun TestScope.awaitTitle(
+        controller: ActivityController<ArticleDetailActivity>,
+        expected: String
+    ) {
+        val deadline = System.currentTimeMillis() + 5_000
+        var title = controller.get().findViewById<TextView>(R.id.articleTitle).text.toString()
+        while (title != expected && System.currentTimeMillis() < deadline) {
+            advanceUntilIdle()
+            settle()
+            Thread.sleep(10)
+            title = controller.get().findViewById<TextView>(R.id.articleTitle).text.toString()
+        }
+        assertEquals(expected, title)
     }
 }

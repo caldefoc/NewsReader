@@ -37,11 +37,15 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 - **Feed Settings** (per feed):
   - WiFi-only update
   - Retrieve full article text (used when the feed publishes no article body)
+- **Offline reading**:
+  - Explicit "Download for Offline" per article for its linked images and media
+  - Bounded per-file and total download quotas with a visible usage statistic
+  - Size-capped image cache with a clear placeholder for images that are not cached
+  - "Remove Downloads" clears files, the image cache, and download records without touching read state
 
 ### Not in 1.0
 
-Explicit offline downloads, image caching, and in-app search belong to later stages and are not offered
-by this build.
+In-app search belongs to a later stage and is not offered by this build.
 
 ### Technical Features
 - **Database**: Room database for local storage
@@ -100,7 +104,7 @@ app/
 - kotlinx-serialization (JSON Feed documents)
 - Jsoup (reader extraction and HTML sanitizing)
 - Room Database
-- Glide is currently declared but has no production image loader in 1.0
+- Glide (bounded, size-capped image loading)
 
 ## Building and releasing
 

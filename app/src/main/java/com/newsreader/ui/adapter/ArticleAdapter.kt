@@ -4,12 +4,15 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.bumptech.glide.Glide
 import com.newsreader.R
 import com.newsreader.data.model.Article
+import com.newsreader.util.NetworkStatus
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -35,6 +38,7 @@ class ArticleAdapter(
         private val sourceTextView: TextView = itemView.findViewById(R.id.articleSource)
         private val dateTextView: TextView = itemView.findViewById(R.id.articleDate)
         private val favoriteButton: ImageButton = itemView.findViewById(R.id.favoriteButton)
+        private val thumbnailView: ImageView = itemView.findViewById(R.id.articleThumbnail)
 
         fun bind(article: Article) {
             titleTextView.text = article.title
@@ -43,6 +47,8 @@ class ArticleAdapter(
             descriptionTextView.text = cleanDescription.ifEmpty { "No description available" }
             sourceTextView.text = feedMap[article.feedId] ?: "Unknown"
             dateTextView.text = formatDate(article.pubDate)
+
+            bindThumbnail(article.imageUrl)
             
             // Use star icons with better visual distinction
             if (article.isFavorite) {
@@ -62,6 +68,28 @@ class ArticleAdapter(
             }
         }
         
+        /**
+         * Thumbnails go through the app-owned Glide cache. Offline, the request is marked cache-only so a
+         * missing image shows the placeholder instead of starting a fetch; when an earlier view cached
+         * the same URL, Glide serves it from disk and the article stays visually intact.
+         */
+        private fun bindThumbnail(url: String) {
+            if (url.isBlank()) {
+                thumbnailView.visibility = View.GONE
+                thumbnailView.setImageDrawable(null)
+                return
+            }
+            thumbnailView.visibility = View.VISIBLE
+            val request = Glide.with(thumbnailView)
+                .load(url)
+                .placeholder(R.drawable.image_placeholder)
+                .error(R.drawable.image_placeholder)
+            if (!NetworkStatus.isOnline(thumbnailView.context)) {
+                request.onlyRetrieveFromCache(true)
+            }
+            request.into(thumbnailView)
+        }
+
         private fun stripHtml(html: String): String {
             return html
                 .replace("<br>", "\n")

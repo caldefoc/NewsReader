@@ -25,6 +25,7 @@ class AboutActivity : AppCompatActivity() {
             • Read feeds from sources you add
             • Organize feeds into categories
             • Mark articles read or unread and keep favorites
+            • Offline reading for articles you choose to download, with a bounded image cache and a clear placeholder when a picture is not available
             • Dark mode support
             • OPML import and export through the system file picker
             • Background updates with local notifications

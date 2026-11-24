@@ -4,31 +4,41 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.Base64
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.newsreader.NewsReaderApplication
 import com.newsreader.R
+import com.newsreader.data.download.DownloadStore
+import com.newsreader.data.model.DownloadItem
 import com.newsreader.data.model.ReaderContent
 import com.newsreader.service.RssParser
 import com.newsreader.service.reader.HtmlSanitizer
 import com.newsreader.service.reader.ReadabilityExtractor
+import com.newsreader.util.NetworkStatus
+import com.newsreader.work.DownloadScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.File
 
 class ArticleDetailActivity : AppCompatActivity() {
     private lateinit var repository: com.newsreader.data.repository.NewsRepository
@@ -37,6 +47,9 @@ class ArticleDetailActivity : AppCompatActivity() {
     private var articleTitle: String = ""
     private var isFavorite: Boolean = false
     private lateinit var webView: WebView
+    private lateinit var downloadStore: DownloadStore
+    private var downloadedMedia: DownloadItem? = null
+    @Volatile private var offline: Boolean = false
     private var readerDestroyed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,12 +58,49 @@ class ArticleDetailActivity : AppCompatActivity() {
         applyEdgeToEdge(R.id.root, R.id.appBarLayout)
         
         repository = (application as NewsReaderApplication).repository
+        downloadStore = (application as NewsReaderApplication).downloadStore
         articleId = intent.getLongExtra("article_id", -1)
+        offline = !NetworkStatus.isOnline(this)
+        updateOfflineLabel()
         
         setupToolbar()
         webView = findViewById(R.id.articleWebView)
         configureWebView()
+        watchPlayableMedia()
         loadArticle(markRead = savedInstanceState == null)
+    }
+
+    /**
+     * Keeps the local-playback entry in sync with the downloads table for as long as this article is
+     * open, so a download that finishes here shows its menu item without a rebuild. The collector is the
+     * only reader of [downloadedMedia]; the table is small and scoped to one article.
+     */
+    private fun watchPlayableMedia() {
+        lifecycleScope.launch {
+            downloadStore.observePlayableMedia(articleId)
+                .flowOn(Dispatchers.IO)
+                .collect { item ->
+                    downloadedMedia = item
+                    invalidateOptionsMenu()
+                }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val nowOffline = !NetworkStatus.isOnline(this)
+        if (nowOffline != offline) {
+            // Connectivity returned or dropped: re-render so the WebView swaps between live and
+            // cache-only loading, and the offline label matches the device state.
+            offline = nowOffline
+            updateOfflineLabel()
+            loadArticle(markRead = false)
+        }
+    }
+
+    private fun updateOfflineLabel() {
+        findViewById<TextView>(R.id.offlineStatusText)?.visibility =
+            if (offline) View.VISIBLE else View.GONE
     }
 
     @Suppress("DEPRECATION")
@@ -83,16 +133,35 @@ class ArticleDetailActivity : AppCompatActivity() {
             }
 
             override fun shouldInterceptRequest(view: WebView, url: String): WebResourceResponse? =
-                blockedResource(url)
+                blockedResource(url, isImageUrl(url))
 
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                blockedResource(request.url.toString())
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val url = request.url.toString()
+                val acceptsImages = request.requestHeaders
+                    ?.get("Accept")
+                    ?.contains("image", ignoreCase = true) == true
+                return blockedResource(url, isImageUrl(url) || acceptsImages)
+            }
         }
     }
 
-    private fun blockedResource(url: String): WebResourceResponse? =
-        if (HtmlSanitizer.validatedArticleUrl(url) != null) null
-        else WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+    private fun blockedResource(url: String, isImage: Boolean): WebResourceResponse? {
+        // While offline an <img> must never reach the network: serve an unambiguous placeholder
+        // instead. This applies even to otherwise-valid HTTPS URLs.
+        if (offline && isImage) {
+            return WebResourceResponse("image/png", null, ByteArrayInputStream(OFFLINE_PLACEHOLDER_PNG))
+        }
+        return if (HtmlSanitizer.validatedArticleUrl(url) != null) {
+            null
+        } else {
+            WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+        }
+    }
+
+    private fun isImageUrl(url: String): Boolean {
+        val path = Uri.parse(url).path?.lowercase() ?: return false
+        return IMAGE_EXTENSIONS.any { path.endsWith(it) }
+    }
 
     private fun setupToolbar() {
         val toolbar = findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
@@ -111,8 +180,7 @@ class ArticleDetailActivity : AppCompatActivity() {
                 articleTitle = it.title
                 articleLink = it.link
                 isFavorite = it.isFavorite
-                invalidateOptionsMenu() // Update menu icons
-                
+
                 findViewById<android.widget.TextView>(R.id.articleTitle).text = it.title
                 
                 val feed = repository.getFeedById(it.feedId)
@@ -148,7 +216,7 @@ class ArticleDetailActivity : AppCompatActivity() {
                 }
                 ensureActive()
 
-                val readerHtml = storedReader ?: if (readerRequested) {
+                val readerHtml = storedReader ?: if (readerRequested && !offline) {
                     val fullContent = RssParser().fetchFullContent(it.link)
                     ensureActive()
                     if (fullContent.isEmpty()) {
@@ -204,6 +272,14 @@ class ArticleDetailActivity : AppCompatActivity() {
         val backgroundColor = if (darkMode) "#121212" else "#FFFFFF"
         val textColor = if (darkMode) "#FFFFFF" else "#000000"
         val linkColor = if (darkMode) "#BB86FC" else "#6200EE"
+        // Offline images are replaced by an interception-time placeholder. Reserving a visible box
+        // keeps the layout stable and makes the missing picture obvious instead of silently blank.
+        val imageStyle = if (offline) {
+            "img { max-width: 100%; height: auto; min-width: 100%; min-height: 120px; " +
+                "background-color: #E0E0E0; border: 1px solid #BDBDBD; }"
+        } else {
+            "img { max-width: 100%; height: auto; }"
+        }
         
         return """
             <!DOCTYPE html>
@@ -218,7 +294,7 @@ class ArticleDetailActivity : AppCompatActivity() {
                         background-color: $backgroundColor;
                         color: $textColor;
                     }
-                    img { max-width: 100%; height: auto; }
+                    $imageStyle
                     a { color: $linkColor; }
                 </style>
             </head>
@@ -258,6 +334,7 @@ class ArticleDetailActivity : AppCompatActivity() {
             if (isFavorite) android.R.drawable.btn_star_big_on
             else android.R.drawable.btn_star_big_off
         )
+        menu.findItem(R.id.menu_play_download)?.isVisible = downloadedMedia != null
         return true
     }
 
@@ -273,6 +350,26 @@ class ArticleDetailActivity : AppCompatActivity() {
             }
             R.id.menu_open_browser -> {
                 openInBrowser()
+                true
+            }
+            R.id.menu_download -> {
+                // The explicit user action Stage 8 is allowed to act on. Sync never reaches this path.
+                lifecycleScope.launch {
+                    val count = DownloadScheduler.enqueueArticle(this@ArticleDetailActivity, articleId)
+                    Toast.makeText(
+                        this@ArticleDetailActivity,
+                        if (count > 0) {
+                            getString(R.string.download_queued, count)
+                        } else {
+                            getString(R.string.download_nothing)
+                        },
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                true
+            }
+            R.id.menu_play_download -> {
+                playDownloadedMedia()
                 true
             }
             R.id.menu_mark_read -> {
@@ -304,6 +401,32 @@ class ArticleDetailActivity : AppCompatActivity() {
                 true
             }
             else -> super.onOptionsItemSelected(item)
+        }
+    }
+
+    /**
+     * Hands the app-owned downloaded file to an external player through the FileProvider rather
+     * than a world-readable path. The read grant is limited to the launched activity.
+     */
+    private fun playDownloadedMedia() {
+        val item = downloadedMedia
+        val path = item?.localPath
+        val file = if (path != null) File(path) else null
+        if (item == null || file == null || !file.isFile) {
+            Toast.makeText(this, R.string.downloaded_media_missing, Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, item.mimeType.ifBlank { "*/*" })
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(intent, getString(R.string.play_downloaded_media_chooser)))
+        } catch (_: IllegalArgumentException) {
+            // The file lives outside the configured FileProvider roots.
+            Toast.makeText(this, R.string.downloaded_media_missing, Toast.LENGTH_SHORT).show()
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.no_media_player, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -339,5 +462,18 @@ class ArticleDetailActivity : AppCompatActivity() {
             webView.destroy()
         }
         super.onDestroy()
+    }
+
+    private companion object {
+        private val IMAGE_EXTENSIONS =
+            listOf(".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif")
+
+        // 16x16 neutral gray PNG shown in place of any image while offline.
+        private const val OFFLINE_PLACEHOLDER_PNG_BASE64 =
+            "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFElEQVR4nGN4QCJgGNUwqmH4agAAP1ugH4pGJvwAAAAASUVORK5CYII="
+
+        private val OFFLINE_PLACEHOLDER_PNG: ByteArray by lazy {
+            Base64.decode(OFFLINE_PLACEHOLDER_PNG_BASE64, Base64.DEFAULT)
+        }
     }
 }

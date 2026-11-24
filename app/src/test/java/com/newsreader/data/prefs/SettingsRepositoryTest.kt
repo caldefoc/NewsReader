@@ -83,6 +83,23 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun imageCacheSizeIsBoundedAndFallsBackToTheDefault() {
+        assertEquals(100, repository.imageCacheSizeMb)
+
+        defaults.edit().putString("image_cache_size", "1").apply()
+        assertEquals(SettingsRepository.MIN_IMAGE_CACHE_MB, repository.imageCacheSizeMb)
+
+        defaults.edit().putString("image_cache_size", "99999").apply()
+        assertEquals(SettingsRepository.MAX_IMAGE_CACHE_MB, repository.imageCacheSizeMb)
+
+        defaults.edit().putString("image_cache_size", "not a number").apply()
+        assertEquals(100, repository.imageCacheSizeMb)
+
+        defaults.edit().putString("image_cache_size", "250").apply()
+        assertEquals(250, repository.imageCacheSizeMb)
+    }
+
+    @Test
     fun intervalBelowThePeriodicFloorIsClampedToFifteenMinutes() {
         defaults.edit().putString("update_interval", "60000").apply()
 

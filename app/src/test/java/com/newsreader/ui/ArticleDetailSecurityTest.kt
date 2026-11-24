@@ -16,6 +16,7 @@ import com.newsreader.data.model.Article
 import com.newsreader.data.model.Feed
 import com.newsreader.data.repository.NewsRepository
 import com.newsreader.service.RssParser
+import com.newsreader.util.NetworkStatus
 import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,11 @@ class ArticleDetailSecurityTest {
         coEvery { repository.updateFavoriteStatus(any(), any()) } just Runs
         coEvery { repository.getReaderContent(any()) } returns null
         coEvery { repository.saveReaderContent(any()) } just Runs
+        // Stage 8 gates extraction, image requests and the offline banner on connectivity, and Robolectric
+        // reports no network by default. These tests describe online rendering; the one case that does not
+        // restates the answer inside the test.
+        mockkObject(NetworkStatus)
+        every { NetworkStatus.isOnline(any()) } returns true
         original = field.get(app)
         field.set(app, lazyOf(repository))
     }
@@ -80,9 +86,10 @@ class ArticleDetailSecurityTest {
         }
         assertNotNull("Reader load must finish", shadowOf(view).lastLoadDataWithBaseURL)
     }
-    private fun request(url: String, mainFrame: Boolean = true): WebResourceRequest = mockk {
+    private fun request(url: String, mainFrame: Boolean = true, accept: String? = null): WebResourceRequest = mockk {
         every { getUrl() } returns Uri.parse(url)
         every { isForMainFrame } returns mainFrame
+        every { requestHeaders } returns if (accept == null) emptyMap() else mapOf("Accept" to accept)
     }
 
     @Test fun securitySettingsInstalledBeforeRepositoryReturns() {
@@ -141,6 +148,26 @@ class ArticleDetailSecurityTest {
             })
         }
         coVerify(exactly = 0) { repository.updateContent(any(), any()) }
+    }
+
+    /**
+     * Stage 8's offline gate: with no network the screen says so, spends no request on extraction, and
+     * answers image loads locally instead of letting the WebView time out against a dead connection.
+     */
+    @Test fun offlineLabelsTheScreenSkipsExtractionAndServesImagePlaceholders() {
+        article = article.copy(content = "", description = "")
+        every { NetworkStatus.isOnline(any()) } returns false
+        mockkConstructor(RssParser::class)
+        val c = launch(); val view = web(c); awaitLoad(view)
+        coVerify(exactly = 0) { anyConstructed<RssParser>().fetchFullContent(any()) }
+        assertEquals(android.view.View.VISIBLE, c.get().findViewById<TextView>(R.id.offlineStatusText).visibility)
+        val load = shadowOf(view).lastLoadDataWithBaseURL
+        assertTrue("an uncached picture reserves a visible box", load.data.contains("min-height"))
+        assertEquals(137, view.webViewClient.shouldInterceptRequest(view, "https://example.org/shot.png")!!.data.read())
+        assertEquals(137, view.webViewClient.shouldInterceptRequest(
+            view, request("https://example.org/episode", false, accept = "image/*")
+        )!!.data.read())
+        assertNull("a non-image request is still allowed to try", view.webViewClient.shouldInterceptRequest(view, request("https://example.org/page", false)))
     }
 
     @Test fun existingReaderContentIsRenderedWithoutRefetching() {

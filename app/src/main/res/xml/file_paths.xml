@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only the explicit offline downloads directory is exposed, and only for a granted read of one file. -->
+    <files-path
+        name="downloads"
+        path="downloads/" />
+</paths>

@@ -30,6 +30,7 @@ import com.newsreader.ui.main.ArticleListUiState
 import com.newsreader.ui.main.ArticleListViewModel
 import com.newsreader.ui.main.ArticleQuery
 import com.newsreader.service.SyncTrigger
+import com.newsreader.util.NetworkStatus
 import com.newsreader.work.SyncScheduler
 import com.newsreader.work.UpdateOnStartGate
 import kotlinx.coroutines.CancellationException
@@ -59,6 +60,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         applyEdgeToEdge(R.id.root, R.id.appBarLayout)
+        updateOfflineStatus()
         
         repository = (application as NewsReaderApplication).repository
 
@@ -535,7 +537,18 @@ class MainActivity : AppCompatActivity() {
     
     override fun onResume() {
         super.onResume()
+        updateOfflineStatus()
         updateNavigationMenu()
+    }
+
+    /**
+     * The list already reads only from the local database, so the honest thing to show offline is a
+     * label saying so rather than an empty or error screen.
+     */
+    private fun updateOfflineStatus() {
+        val offline = !NetworkStatus.isOnline(this)
+        findViewById<TextView>(R.id.offlineStatusText)?.visibility =
+            if (offline) View.VISIBLE else View.GONE
     }
 
     companion object {
