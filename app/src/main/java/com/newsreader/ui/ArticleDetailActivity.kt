@@ -25,7 +25,6 @@ import com.newsreader.NewsReaderApplication
 import com.newsreader.R
 import com.newsreader.data.download.DownloadStore
 import com.newsreader.data.model.DownloadItem
-import com.newsreader.data.model.DownloadKind
 import com.newsreader.data.model.ReaderContent
 import com.newsreader.service.RssParser
 import com.newsreader.service.reader.HtmlSanitizer
@@ -35,6 +34,7 @@ import com.newsreader.work.DownloadScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -66,7 +66,24 @@ class ArticleDetailActivity : AppCompatActivity() {
         setupToolbar()
         webView = findViewById(R.id.articleWebView)
         configureWebView()
+        watchPlayableMedia()
         loadArticle(markRead = savedInstanceState == null)
+    }
+
+    /**
+     * Keeps the local-playback entry in sync with the downloads table for as long as this article is
+     * open, so a download that finishes here shows its menu item without a rebuild. The collector is the
+     * only reader of [downloadedMedia]; the table is small and scoped to one article.
+     */
+    private fun watchPlayableMedia() {
+        lifecycleScope.launch {
+            downloadStore.observePlayableMedia(articleId)
+                .flowOn(Dispatchers.IO)
+                .collect { item ->
+                    downloadedMedia = item
+                    invalidateOptionsMenu()
+                }
+        }
     }
 
     override fun onResume() {
@@ -163,13 +180,7 @@ class ArticleDetailActivity : AppCompatActivity() {
                 articleTitle = it.title
                 articleLink = it.link
                 isFavorite = it.isFavorite
-                downloadedMedia = downloadStore.completedForArticle(it.id)
-                    .firstOrNull { item ->
-                        item.kind == DownloadKind.MEDIA &&
-                            item.localPath?.let { path -> File(path).isFile } == true
-                    }
-                invalidateOptionsMenu() // Update menu icons
-                
+
                 findViewById<android.widget.TextView>(R.id.articleTitle).text = it.title
                 
                 val feed = repository.getFeedById(it.feedId)

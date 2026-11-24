@@ -7,6 +7,7 @@ import com.newsreader.data.model.DownloadKind
 import com.newsreader.data.model.DownloadStatus
 import com.newsreader.service.reader.HtmlSanitizer
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
@@ -97,11 +98,29 @@ class DownloadStore(
     /** Re-opens items that permanently failed, for a deliberate second request. */
     suspend fun requeueFailed(articleId: Long): Int = dao.requeueFailed(articleId, clock())
 
-    suspend fun nextPending(articleId: Long): DownloadItem? = dao.nextPending(articleId)
+    /**
+     * Re-opens a fetch that never reported an outcome, which in practice means the process was killed
+     * while the file was streaming. Called by the worker, not the UI: it is the one place that knows no
+     * fetch for this article is live any more, because its work name is unique per article.
+     */
+    suspend fun reclaimInterrupted(articleId: Long): Int = dao.requeueDownloading(articleId, clock())
 
-    /** Completed files for one article, used by the reader to offer local playback. */
-    suspend fun completedForArticle(articleId: Long): List<DownloadItem> =
-        dao.completedForArticle(articleId)
+    /**
+     * The stored media file for one article, re-emitted whenever the table changes.
+     *
+     * The reader offers local playback only while such a file exists, and a download can finish with the
+     * article already on screen, so a one-shot query would hide the option until the screen was rebuilt.
+     * The existence check runs here, upstream of the collector, so it stays off the main thread.
+     */
+    fun observePlayableMedia(articleId: Long): Flow<DownloadItem?> =
+        dao.observeByArticle(articleId).map { rows ->
+            rows.firstOrNull {
+                it.kind == DownloadKind.MEDIA && it.status == DownloadStatus.COMPLETE &&
+                    it.localPath?.let(::File)?.isFile() == true
+            }
+        }
+
+    suspend fun nextPending(articleId: Long): DownloadItem? = dao.nextPending(articleId)
 
     /**
      * Claims one pending item and returns the byte ceiling its fetch may use: the per-file limit capped
@@ -160,7 +179,10 @@ class DownloadStore(
     /** Removes one article's rows and the files they pointed at. Article read/favorite state is untouched. */
     suspend fun removeForArticle(articleId: Long): Int {
         val items = dao.getByArticle(articleId)
-        items.forEach { item -> item.localPath?.let { deleteOwnedFile(File(it)) } }
+        items.forEach { item ->
+            item.localPath?.let { deleteOwnedFile(File(it)) }
+            deleteOwnedFile(scratchFileFor(item))
+        }
         dao.deleteByArticle(articleId)
         return items.size
     }
@@ -169,6 +191,12 @@ class DownloadStore(
     suspend fun removeAll(): Int {
         val items = dao.getAll()
         items.forEach { item -> item.localPath?.let { deleteOwnedFile(File(it)) } }
+        // A partial file has no row once the table is cleared, so nothing else would ever name it again.
+        storageDir.listFiles()?.forEach { file ->
+            if (file.name.startsWith(SCRATCH_PREFIX) && file.name.endsWith(SCRATCH_SUFFIX)) {
+                deleteOwnedFile(file)
+            }
+        }
         dao.deleteAll()
         return items.size
     }
@@ -177,6 +205,18 @@ class DownloadStore(
     fun fileFor(item: DownloadItem): File {
         ensureStorage()
         return File(storageDir, fileNameFor(item.url, item.mimeType, item.kind))
+    }
+
+    /**
+     * The scratch file one row streams into before it is renamed to [fileFor].
+     *
+     * The name is derived from the row rather than from a random token so an attempt cut short by process
+     * death leaves a file the next attempt of that same row overwrites: a repeated interrupt cannot pile
+     * up partial files, and no other row can touch it because ids are unique.
+     */
+    fun scratchFileFor(item: DownloadItem): File {
+        ensureStorage()
+        return File(storageDir, SCRATCH_PREFIX + item.id + SCRATCH_SUFFIX)
     }
 
     /**
@@ -320,6 +360,8 @@ class DownloadStore(
     companion object {
         const val ERROR_QUOTA_EXCEEDED = "Not enough offline storage space"
         const val ERROR_FILE_TOO_LARGE = "File is larger than the per-file download limit"
+        const val SCRATCH_PREFIX = "download-"
+        const val SCRATCH_SUFFIX = ".part"
 
         private val APPLICATION_MEDIA_TYPES = setOf(
             "application/ogg", "application/mp4", "application/x-ogg"

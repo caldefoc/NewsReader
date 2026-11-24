@@ -59,14 +59,23 @@ interface DownloadDao {
     )
     suspend fun requeueFailed(articleId: Long, now: Long): Int
 
+    /**
+     * Re-opens rows whose fetch was cut short by process death.
+     *
+     * Only a row left in DOWNLOADING can be found this way: [nextPending] skips it, so a worker that
+     * restarts after a kill would finish with nothing to do and the file would stay unobtainable.
+     */
+    @Query(
+        "UPDATE downloads SET status = 'PENDING', error = NULL, updatedAt = :now " +
+            "WHERE articleId = :articleId AND status = 'DOWNLOADING'"
+    )
+    suspend fun requeueDownloading(articleId: Long, now: Long): Int
+
     @Query("SELECT COALESCE(SUM(bytes), 0) FROM downloads WHERE status = 'COMPLETE'")
     suspend fun completedBytes(): Long
 
     @Query("SELECT COALESCE(SUM(bytes), 0) FROM downloads WHERE status = 'COMPLETE'")
     fun observeCompletedBytes(): Flow<Long>
-
-    @Query("SELECT * FROM downloads WHERE articleId = :articleId AND status = 'COMPLETE'")
-    suspend fun completedForArticle(articleId: Long): List<DownloadItem>
 
     @Query("SELECT * FROM downloads ORDER BY id")
     suspend fun getAll(): List<DownloadItem>

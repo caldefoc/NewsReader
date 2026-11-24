@@ -71,6 +71,11 @@ class DownloadWorker(
             DownloadNetworkPolicy.Decision.ALLOWED -> Unit
         }
 
+        // Reclaim before looking for work. A row still marked DOWNLOADING here was left by a process that
+        // died mid-file: nextPending would skip it, the loop would find nothing, and this run would report
+        // success while the article stayed unsaveable.
+        store.reclaimInterrupted(articleId)
+
         var shouldRetry = false
         while (true) {
             val item = store.nextPending(articleId) ?: break
@@ -157,11 +162,9 @@ class DownloadWorker(
                 if (declared > maxBytes) return FetchOutcome.TooLarge
 
                 val target = store.fileFor(item)
-                val temp = try {
-                    File.createTempFile("download-", ".part", store.storageDirectory)
-                } catch (_: IOException) {
-                    return FetchOutcome.Permanent("Could not create the download file")
-                }
+                // Row-derived scratch name: an interrupted attempt leaves a file its own next attempt
+                // overwrites, so repeats cannot accumulate partials the way a random temp name would.
+                val temp = store.scratchFileFor(item)
                 try {
                     val bytes = copyBounded(body.byteStream(), temp, maxBytes)
                     if (bytes <= 0L) return FetchOutcome.Permanent("The downloaded file was empty")
