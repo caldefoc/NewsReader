@@ -32,6 +32,7 @@ keystore.properties
 .qoder/
 .vscode/
 .worktrees/
+.kotlin/
 
 # OS-specific files
 .DS_Store

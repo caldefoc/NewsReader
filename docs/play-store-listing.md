@@ -10,7 +10,7 @@ taken from the shipped code (see `docs/privacy-policy.md` and the Stage 6 audit)
 - Package: `com.newsreader`
 - Version: 1.0 (versionCode 1)
 - Category: **News & Magazines**
-- Tags: RSS, feed reader, news, offline-free, privacy
+- Tags: RSS, feed reader, news, offline reading, privacy
 - Ads: **No**
 - In-app purchases: **No**
 - Accounts / login: **None**
@@ -39,13 +39,16 @@ taken from the shipped code (see `docs/privacy-policy.md` and the Stage 6 audit)
 > • Article scripts are removed before reading, and links open in your browser
 > • For feeds you choose, the full article text is fetched and cleaned up on your device instead of
 >   sending you to the publisher's page
+> • Download the articles you choose to keep, with a storage limit so the app cannot fill your device,
+>   and read them with no connection
 > • Optional local notifications when new articles arrive
 > • Dark mode, configurable update interval, and a Wi-Fi-only update option
 >
 > Requires Android 5.0 (API 21) or newer. An internet connection is needed to refresh feeds.
 
-Do not add claims about offline downloads, search, widgets, or podcast playback: none of these exist
-in 1.0.
+Do not add claims about in-app search, widgets, or podcast subscriptions: none of these exist in 1.0.
+Offline reading covers the images and media an article already links to, downloaded on request; a
+downloaded audio or video file opens in the player you choose rather than in NewsReader itself.
 
 ## Content rating questionnaire (suggested answers)
 
