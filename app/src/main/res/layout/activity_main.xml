@@ -24,7 +24,7 @@
             <androidx.appcompat.widget.Toolbar
                 android:id="@+id/toolbar"
                 android:layout_width="match_parent"
-                android:layout_height="?attr/actionBarSize"
+                android:layout_height="@dimen/toolbar_height"
                 android:background="?attr/colorPrimary"
                 app:logo="@mipmap/ic_launcher_foreground"
                 app:popupTheme="@style/Theme.NewsReader.PopupOverlay" />
@@ -59,21 +59,24 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
 
-            <com.google.android.material.chip.ChipGroup
+            <LinearLayout
                 android:id="@+id/filterChipGroup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
                 android:padding="@dimen/spacing_small"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/offlineStatusText"
-                app:singleSelection="false">
+                app:layout_constraintTop_toBottomOf="@+id/offlineStatusText">
 
                 <com.google.android.material.chip.ChipGroup
                     android:id="@+id/articleFilterChipGroup"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_weight="1"
                     app:selectionRequired="true"
+                    app:singleLine="true"
                     app:singleSelection="true">
 
                     <com.google.android.material.chip.Chip
@@ -82,49 +85,45 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:checked="true"
-                        android:text="@string/chip_all" />
+                        android:text="@string/chip_all"
+                        app:ensureMinTouchTargetSize="true" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/filterUnread"
                         style="@style/Widget.Material3.Chip.Filter"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="@string/unread" />
+                        android:text="@string/unread"
+                        app:ensureMinTouchTargetSize="true" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/filterFavorites"
                         style="@style/Widget.Material3.Chip.Filter"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/chip_favorites" />
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        app:checkedIconVisible="false"
+                        android:contentDescription="@string/chip_favorites"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp"
+                        android:text=""
+                        app:chipIcon="@drawable/ic_favorite_24"
+                        app:chipIconSize="24dp"
+                        app:chipIconTint="@color/filter_chip_icon_tint"
+                        app:chipIconVisible="true"
+                        app:ensureMinTouchTargetSize="true" />
 
                 </com.google.android.material.chip.ChipGroup>
 
-                <com.google.android.material.chip.ChipGroup
-                    android:id="@+id/sortChipGroup"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    app:selectionRequired="true"
-                    app:singleSelection="true">
+                <ImageButton
+                    android:id="@+id/sortOrderButton"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/sort_newest"
+                    android:src="@drawable/ic_sort_newest_24"
+                    app:tint="?attr/colorOnSurface" />
 
-                    <com.google.android.material.chip.Chip
-                        android:id="@+id/filterNewest"
-                        style="@style/Widget.Material3.Chip.Filter"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:checked="true"
-                        android:text="@string/chip_newest" />
-
-                    <com.google.android.material.chip.Chip
-                        android:id="@+id/filterOldest"
-                        style="@style/Widget.Material3.Chip.Filter"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/chip_oldest" />
-
-                </com.google.android.material.chip.ChipGroup>
-
-            </com.google.android.material.chip.ChipGroup>
+            </LinearLayout>
 
             <!-- Sync status lives here rather than only in a toast: a background failure that happened
                  while the app was closed is still worth showing when the user opens it. -->
@@ -157,7 +156,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:clipToPadding="false"
-                    android:padding="@dimen/spacing_small"
+                    android:paddingStart="@dimen/spacing_small"
+                    android:paddingTop="@dimen/spacing_small"
+                    android:paddingEnd="@dimen/spacing_small"
+                    android:paddingBottom="@dimen/list_fab_clearance"
                     tools:listitem="@layout/item_article" />
 
             </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>

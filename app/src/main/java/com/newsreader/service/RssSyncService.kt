@@ -3,6 +3,7 @@ package com.newsreader.service
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.util.Log
 import com.newsreader.data.model.Feed
 import com.newsreader.data.prefs.SettingsRepository
@@ -113,7 +114,7 @@ object RssSyncService {
                 return@withContext FeedSyncOutcome.Failed(
                     FeedSyncFailure(
                         feedId = feed.id,
-                        feedName = feed.name,
+                        feedName = feed.getEffectiveDisplayName(),
                         message = "No readable feed document at this address",
                         kind = FeedSyncFailure.Kind.PERMANENT
                     )
@@ -174,17 +175,34 @@ object RssSyncService {
         message: String,
         kind: FeedSyncFailure.Kind
     ): FeedSyncOutcome.Failed =
-        FeedSyncOutcome.Failed(FeedSyncFailure(feed.id, feed.name, message, kind))
+        FeedSyncOutcome.Failed(FeedSyncFailure(feed.id, feed.getEffectiveDisplayName(), message, kind))
 
-    private fun isNetworkAvailable(context: Context): Boolean {
+    /**
+     * `activeNetwork` is API 23 and the app supports API 21, so the legacy `NetworkInfo` query has to
+     * stay: reaching for the modern one first throws `NoSuchMethodError` on the oldest devices, which
+     * turns every scheduled sync into a crash rather than a skipped refresh.
+     */
+    internal fun isNetworkAvailable(context: Context): Boolean {
         val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            @Suppress("DEPRECATION")
+            val info = connectivityManager.activeNetworkInfo ?: return false
+            @Suppress("DEPRECATION")
+            return info.isConnected && info.isAvailable
+        }
         val network = connectivityManager.activeNetwork ?: return false
         val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun isWifiConnected(context: Context): Boolean {
+    internal fun isWifiConnected(context: Context): Boolean {
         val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            @Suppress("DEPRECATION")
+            val wifi = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_WIFI) ?: return false
+            @Suppress("DEPRECATION")
+            return wifi.isConnected
+        }
         val network = connectivityManager.activeNetwork ?: return false
         val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
         return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)

@@ -59,10 +59,21 @@ data class Feed(
     /** HTTP `Last-Modified` from the last successful fetch, sent back as `If-Modified-Since`. */
     val lastModified: String? = null
 ) {
-    /**
-     * Returns the display name if set, otherwise falls back to the full name
-     */
+    /** Uses a custom display name verbatim; otherwise decodes URL escapes in the feed-owned title. */
     fun getEffectiveDisplayName(): String {
-        return displayName.takeIf { it.isNotBlank() } ?: name
+        return displayName.takeIf { it.isNotBlank() } ?: decodeFeedTitle(name)
+    }
+
+    private fun decodeFeedTitle(title: String): String {
+        return PERCENT_ENCODED_BYTES.replace(title) { match ->
+            val bytes = ByteArray(match.value.length / 3) { index ->
+                match.value.substring(index * 3 + 1, index * 3 + 3).toInt(16).toByte()
+            }
+            String(bytes, Charsets.UTF_8)
+        }
+    }
+
+    private companion object {
+        val PERCENT_ENCODED_BYTES = Regex("(?:%[0-9A-Fa-f]{2})+")
     }
 }

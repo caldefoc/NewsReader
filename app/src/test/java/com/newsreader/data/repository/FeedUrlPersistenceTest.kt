@@ -140,4 +140,13 @@ class FeedUrlPersistenceTest {
         urls.forEach { repository.insertFeed(Feed(name = it, url = it)) }
         assertEquals(urls.toSet(), repository.getAllFeedsSync().map { it.url }.toSet())
     }
+
+    @Test fun feedOwnedTitlesDecodePercentEncodedUtf8WithoutChangingCustomDisplayNames() {
+        val feed = Feed(name = "BBC%20News", url = "https://feeds.bbci.co.uk/news/rss.xml")
+        assertEquals("BBC News", feed.getEffectiveDisplayName())
+        assertEquals("Café €", feed.copy(name = "Caf%C3%A9%20%E2%82%AC").getEffectiveDisplayName())
+        assertEquals("100% News + More", feed.copy(name = "100% News + More").getEffectiveDisplayName())
+        assertEquals("Incomplete%2", feed.copy(name = "Incomplete%2").getEffectiveDisplayName())
+        assertEquals("My%20Feed", feed.copy(displayName = "My%20Feed").getEffectiveDisplayName())
+    }
 }

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Looper
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.widget.Toolbar
 import androidx.preference.PreferenceManager
@@ -15,6 +16,7 @@ import com.newsreader.service.FeedSyncOutcome
 import com.newsreader.service.NotificationService
 import com.newsreader.service.SyncResult
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import com.google.android.material.chip.Chip
@@ -43,6 +45,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -108,13 +111,68 @@ class NotificationNavigationTest {
         Dispatchers.resetMain()
     }
 
+    @Test fun drawerWithNoCategoriesListsEachFeedOnceUnderFeeds() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            settle()
+            val drawer = controller.get().findViewById<LinearLayout>(R.id.drawerItems)
+            val labels = (0 until drawer.childCount)
+                .map { drawer.getChildAt(it) }
+                .mapNotNull { view ->
+                    when (view) {
+                        is TextView -> view.text.toString()
+                        is LinearLayout -> view.findViewById<TextView>(R.id.drawerItemLabel).text.toString()
+                        else -> null
+                    }
+                }
+
+            assertEquals(0, labels.count { it == app.getString(R.string.uncategorized) })
+            assertEquals(1, labels.count { it == app.getString(R.string.feeds) })
+            for (id in 1L..3L) {
+                assertEquals(1, labels.count { it == "Feed $id" })
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun drawerWithMixedCategoriesListsUncategorizedFeedsOnlyOnce() {
+        every { repository.getAllCategories() } returns flowOf(listOf(com.newsreader.data.model.Category(id = 1, name = "Tech")))
+        every { repository.getAllFeeds() } returns flowOf(
+            listOf(
+                Feed(id = 1, name = "Categorized", url = "https://example.com/1", categoryId = 1),
+                Feed(id = 2, name = "Uncategorized feed", url = "https://example.com/2"),
+                Feed(id = 3, name = "Also categorized", url = "https://example.com/3", categoryId = 1)
+            )
+        )
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            settle()
+            val drawer = controller.get().findViewById<LinearLayout>(R.id.drawerItems)
+            val labels = (0 until drawer.childCount)
+                .map { drawer.getChildAt(it) }
+                .mapNotNull { view ->
+                    when (view) {
+                        is TextView -> view.text.toString()
+                        is LinearLayout -> view.findViewById<TextView>(R.id.drawerItemLabel).text.toString()
+                        else -> null
+                    }
+                }
+
+            assertEquals(2, labels.count { it == app.getString(R.string.uncategorized) })
+            assertTrue(labels.indexOf(app.getString(R.string.feeds)) > labels.lastIndexOf(app.getString(R.string.uncategorized)))
+            assertEquals(1, labels.count { it == "Uncategorized feed" })
+            assertEquals(1, labels.count { it == "Categorized" })
+            assertEquals(1, labels.count { it == "Also categorized" })
+            assertEquals(1, labels.count { it == app.getString(R.string.feeds) })
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun coldMultiFeedIntentFiltersActualListAndRestoresWithoutReapplyingOldIntent() {
         val controller = Robolectric.buildActivity(MainActivity::class.java, target(1, 2, 2)).setup().visible()
         try {
             val activity = controller.get()
-            settle()
-            assertEquals(setOf(1L, 2L), displayedFeeds(activity))
-            assertEquals("Updated feeds", activity.supportActionBar!!.subtitle.toString())
+            awaitDisplayedFeeds(activity, setOf(1L, 2L))
+            assertNull(activity.supportActionBar!!.title)
+            assertNull(activity.supportActionBar!!.subtitle)
             assertEquals(ArticleQuery.Filter.ALL, viewModel(activity).query.value.filter)
             viewModel(activity).setSource(ArticleQuery.Source.Feed(3))
             activity.findViewById<Chip>(R.id.filterFavorites).isChecked = true
@@ -124,7 +182,8 @@ class NotificationNavigationTest {
             assertEquals(ArticleQuery.Source.Feed(3), viewModel(controller.get()).query.value.source)
             assertEquals(ArticleQuery.Filter.FAVORITES, viewModel(controller.get()).query.value.filter)
             assertTrue(controller.get().findViewById<Chip>(R.id.filterFavorites).isChecked)
-            assertEquals("Source 3", controller.get().supportActionBar!!.subtitle.toString())
+            assertNull(controller.get().supportActionBar!!.title)
+            assertNull(controller.get().supportActionBar!!.subtitle)
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -137,8 +196,9 @@ class NotificationNavigationTest {
             settle()
             assertNotSame(original, controller.get())
             assertEquals(ArticleQuery.Source.Feeds(listOf(1, 2)), viewModel(controller.get()).query.value.source)
-            assertEquals(setOf(1L, 2L), displayedFeeds(controller.get()))
-            assertEquals("Updated feeds", controller.get().supportActionBar!!.subtitle.toString())
+            awaitDisplayedFeeds(controller.get(), setOf(1L, 2L))
+            assertNull(controller.get().supportActionBar!!.title)
+            assertNull(controller.get().supportActionBar!!.subtitle)
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -155,12 +215,43 @@ class NotificationNavigationTest {
             assertEquals(ArticleQuery.Filter.ALL, viewModel(activity).query.value.filter)
             assertTrue(activity.findViewById<Chip>(R.id.filterAll).isChecked)
             assertFalse(activity.findViewById<Chip>(R.id.filterFavorites).isChecked)
-            assertEquals("Source 3", activity.supportActionBar!!.subtitle.toString())
-            assertEquals(setOf(3L), displayedFeeds(activity))
+            assertNull(activity.supportActionBar!!.title)
+            assertNull(activity.supportActionBar!!.subtitle)
+            awaitDisplayedFeeds(activity, setOf(3L))
             controller.newIntent(target(1, 2))
             settle()
-            assertEquals(setOf(1L, 2L), displayedFeeds(activity))
-            assertEquals("Updated feeds", activity.supportActionBar!!.subtitle.toString())
+            awaitDisplayedFeeds(activity, setOf(1L, 2L))
+            assertNull(activity.supportActionBar!!.title)
+            assertNull(activity.supportActionBar!!.subtitle)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun filterRowSortPopupChangesOrderAndSurvivesRecreation() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            settle()
+            val sort = sortButton(activity)
+            assertEquals("Sort: Newest First", sort.contentDescription.toString())
+            sort.performClick()
+            val popup = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu()
+            assertNotNull(popup)
+            assertEquals(2, popup.menu.size())
+            assertEquals("Newest First", popup.menu.getItem(0).title.toString())
+            assertEquals("Oldest First", popup.menu.getItem(1).title.toString())
+            val shadow = shadowOf(popup)
+            assertTrue(shadow.onMenuItemClickListener.onMenuItemClick(popup.menu.getItem(1)))
+            settle()
+
+            assertFalse(viewModel(activity).query.value.newestFirst)
+            assertEquals("Sort: Oldest First", sort.contentDescription.toString())
+            verify { repository.observeArticles(any(), any(), any(), any(), any(), newestFirst = false) }
+
+            controller.recreate()
+            settle()
+            val restored = controller.get()
+            assertEquals("Sort: Oldest First", sortButton(restored).contentDescription.toString())
+            assertFalse(viewModel(restored).query.value.newestFirst)
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -233,7 +324,7 @@ class NotificationNavigationTest {
                 advanceUntilIdle()
                 settle()
                 assertNotSame(activity, controller.get())
-                assertEquals("Article 2", controller.get().findViewById<TextView>(R.id.articleTitle).text.toString())
+                awaitTitle(controller, "Article 2")
                 assertFalse("recreation must preserve explicit Mark unread", realRepository.getArticleById(articleId)!!.isRead)
             } finally { controller.pause().stop().destroy() }
         } finally { database.close() }
@@ -248,10 +339,51 @@ class NotificationNavigationTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    private fun sortButton(activity: MainActivity): android.widget.ImageButton {
+        val id = activity.resources.getIdentifier("sortOrderButton", "id", activity.packageName)
+        assertNotEquals("Sort belongs in the filter row", 0, id)
+        return activity.findViewById(id)
+    }
+
     private fun target(vararg ids: Long) = Intent(app, MainActivity::class.java).putExtra("notification_feed_ids", ids)
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
     private fun viewModel(activity: MainActivity) = MainActivity::class.java.getDeclaredField("articleListViewModel")
         .apply { isAccessible = true }.get(activity) as ArticleListViewModel
     private fun displayedFeeds(activity: MainActivity): Set<Long> =
         (activity.findViewById<RecyclerView>(R.id.articlesRecyclerView).adapter as ArticleAdapter).currentList.map { it.feedId }.toSet()
+
+    /**
+     * The rows arrive from a Room query on a background dispatcher, so idling the main looper alone can
+     * read the adapter before the new list is submitted. Under full-suite load that window widens and
+     * the assertion sees the previous selection's rows, which is a test-harness race, not a navigation bug.
+     */
+    private fun awaitDisplayedFeeds(activity: MainActivity, expected: Set<Long>) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (displayedFeeds(activity) != expected && System.currentTimeMillis() < deadline) {
+            settle()
+            Thread.sleep(10)
+        }
+        settle()
+        assertEquals(expected, displayedFeeds(activity))
+    }
+
+    /**
+     * The recreated header is painted by a coroutine that also waits on the download table, so the title
+     * can lag the scheduler's idle point by a real-time slice. Polling keeps the assertion about state
+     * rather than about how fast this machine happens to be.
+     */
+    private suspend fun TestScope.awaitTitle(
+        controller: ActivityController<ArticleDetailActivity>,
+        expected: String
+    ) {
+        val deadline = System.currentTimeMillis() + 5_000
+        var title = controller.get().findViewById<TextView>(R.id.articleTitle).text.toString()
+        while (title != expected && System.currentTimeMillis() < deadline) {
+            advanceUntilIdle()
+            settle()
+            Thread.sleep(10)
+            title = controller.get().findViewById<TextView>(R.id.articleTitle).text.toString()
+        }
+        assertEquals(expected, title)
+    }
 }

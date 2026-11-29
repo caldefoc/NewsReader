@@ -27,6 +27,10 @@
     <string name="search_hint">Search titles and text</string>
     <string name="menu_search">Search</string>
     <string name="menu_mark_all_read">Mark All Read</string>
+    <string name="sort_menu">Sort</string>
+    <string name="sort_title">Sort articles</string>
+    <string name="sort_newest">Sort: Newest First</string>
+    <string name="sort_oldest">Sort: Oldest First</string>
     <string name="no_search_results">No articles match your search</string>
     <string name="no_favorite_articles">No favorite articles yet</string>
     <string name="no_favorite_feeds">No favorite feeds yet</string>
@@ -146,8 +150,10 @@
     <string name="edit_feed_title">Edit Feed</string>
     <string name="delete_feed_title">Delete Feed</string>
     <string name="delete_feed_message">Are you sure you want to delete this feed?</string>
-    <string name="feed_name_hint">Feed Name (from RSS)</string>
-    <string name="feed_display_name_hint">Display Name (optional, shown in app)</string>
+    <string name="feed_name_hint">Feed Name</string>
+    <!-- The hint stays short so it is not ellipsized in the dialog; the explanation moves below. -->
+    <string name="feed_display_name_hint">Display Name</string>
+    <string name="feed_display_name_helper">Shown in the app instead of the feed name</string>
     <string name="feed_url_hint">Feed URL</string>
     <string name="category_label">Category</string>
     <string name="retrieve_full_text">Retrieve full article text</string>
@@ -248,5 +254,6 @@
     <string name="about_body">NewsReader is a private RSS and Atom feed reader for Android.\n\nFeatures:\n• Read feeds from sources you add\n• Organize feeds into categories\n• Mark articles read or unread and keep favorites\n• Offline reading for articles you choose to download, with a bounded image cache and a clear placeholder when a picture is not available\n• Dark mode support\n• OPML import and export through the system file picker\n• Background updates with local notifications\n\nWhat is new in 1.0:\n• Safer article rendering: scripts are removed and links open in your browser\n• Reliable background sync that follows your update and network settings\n• Android 16 (API 36) target with edge-to-edge screens\n\nNewsReader has no accounts, ads, analytics, or developer-operated server.\n\n© 2026 CaldeFoc</string>
 
     <string name="privacy_policy_button">Privacy policy</string>
+    <string name="external_destination_notice">External destination — %1$s\nThis item points outside the feed; it is not the original article.</string>
     <string name="privacy_policy_body">NewsReader stores the feeds you add, the articles fetched from them, your read and favorite state, and your settings on this device. There are no accounts and no developer-operated server.\n\n• No analytics: the app includes no analytics, advertising, crash-reporting or attribution SDKs.\n• Network: feed and article requests go directly from this device to the addresses you add, over HTTPS. Cleartext HTTP is blocked. Article images and links can load from the article site when you open an article.\n• Local storage: a Room database and app preferences. Android Auto Backup and device transfer can copy them, including feed URLs, to your Google account when those Android services are enabled.\n• Sharing and OPML: only when you ask. Exported OPML contains your feed URLs, which can include credentials or tokens.\n• Notifications: generated locally; there is no push service.\n• Permissions: internet, network state, boot completed (to restore the sync schedule) and notifications (optional).\n• No data is sold, and the app does not knowingly collect data from children.\n\nBecause the developer operates no collection, the Play data-safety form declares no data collected. Questions: https://github.com/caldefoc/NewsReader/issues</string>
 </resources>

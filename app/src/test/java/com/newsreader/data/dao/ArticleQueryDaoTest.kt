@@ -32,12 +32,12 @@ class ArticleQueryDaoTest {
     private lateinit var categoryDao: CategoryDao
     private lateinit var readerDao: ReaderContentDao
 
-    private lateinit var categoryA: Long
-    private lateinit var categoryB: Long
-    private lateinit var feedOne: Long
-    private lateinit var feedTwo: Long
-    private lateinit var feedThree: Long
-    private lateinit var feedFour: Long
+    private var categoryA: Long = 0L
+    private var categoryB: Long = 0L
+    private var feedOne: Long = 0L
+    private var feedTwo: Long = 0L
+    private var feedThree: Long = 0L
+    private var feedFour: Long = 0L
 
     @Before
     fun setUp() = runBlocking {
@@ -196,7 +196,13 @@ class ArticleQueryDaoTest {
     @Test
     fun multiFeedUnionMatchesOnlyTheRequestedFeeds() = runBlocking {
         assertEquals(
-            listOf("Author heading", "Needle in the title", "Content heading", "Plain heading"),
+            listOf(
+                "Author heading",
+                "Needle in the title",
+                "Content heading",
+                "Reader heading",
+                "Plain heading"
+            ),
             titles("FEEDS", sourceIds = listOf(feedOne, feedTwo))
         )
     }
@@ -235,6 +241,21 @@ class ArticleQueryDaoTest {
             ),
             titles("ALL", search = "needle")
         )
+    }
+
+    @Test
+    fun searchTreatsSqlWildcardsAndBackslashesAsLiteralText() = runBlocking {
+        articleDao.insertArticles(
+            listOf(
+                article("percent", feedOne, "100% Growth", pubDate = 450),
+                article("underscore", feedOne, "Under_score", pubDate = 440),
+                article("backslash", feedOne, "Back\\slash", pubDate = 430)
+            )
+        )
+
+        assertEquals(listOf("100% Growth"), titles("ALL", search = "100%"))
+        assertEquals(listOf("Under_score"), titles("ALL", search = "_"))
+        assertEquals(listOf("Back\\slash"), titles("ALL", search = "\\"))
     }
 
     @Test

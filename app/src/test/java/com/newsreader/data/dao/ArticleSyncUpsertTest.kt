@@ -78,7 +78,12 @@ class ArticleSyncUpsertTest {
         imageUrl = "https://example.com/fresh.png",
         isRead = false,
         isFavorite = false,
-        guid = "dup-guid"
+        guid = "dup-guid",
+        // Stage 7.1 widened the fetch-owned field set; a re-sync has to repair these too.
+        enclosureUrl = "https://example.com/fresh.mp3",
+        enclosureType = "audio/mpeg",
+        externalUrl = "https://example.com/fresh-external",
+        mediaDurationMillis = 90_000L
     )
 
     @Test
@@ -115,7 +120,9 @@ class ArticleSyncUpsertTest {
         assertTrue("a lost insert must not be counted as a new article", result <= 0L)
         assertEquals(
             listOf("dup-guid", feedId, "Fresh title", "https://example.com/fresh", "Fresh description",
-                "Fresh content", 5000L, "Fresh author", "https://example.com/fresh.png"),
+                "Fresh content", 5000L, "Fresh author", "https://example.com/fresh.png",
+                "https://example.com/fresh.mp3", "audio/mpeg", "https://example.com/fresh-external",
+                90_000L),
             dao.repairedMetadata
         )
         val row = articleDao.getArticleByGuid("dup-guid", feedId)!!
@@ -145,7 +152,10 @@ class ArticleSyncUpsertTest {
             enclosureUrl: String, enclosureType: String, externalUrl: String?,
             mediaDurationMillis: Long
         ) {
-            repairedMetadata = listOf(guid, feedId, title, link, description, content, pubDate, author, imageUrl)
+            repairedMetadata = listOf(
+                guid, feedId, title, link, description, content, pubDate, author, imageUrl,
+                enclosureUrl, enclosureType, externalUrl, mediaDurationMillis
+            )
             delegate.updateFetchedMetadata(
                 guid, feedId, title, link, description, content, pubDate, author, imageUrl,
                 enclosureUrl, enclosureType, externalUrl, mediaDurationMillis
@@ -203,6 +213,10 @@ class ArticleSyncUpsertTest {
         assertEquals("https://example.com/fresh.png", row.imageUrl)
         assertEquals("dup-guid", row.guid)
         assertEquals(feedId, row.feedId)
+        assertEquals("https://example.com/fresh.mp3", row.enclosureUrl)
+        assertEquals("audio/mpeg", row.enclosureType)
+        assertEquals("https://example.com/fresh-external", row.externalUrl)
+        assertEquals(90_000L, row.mediaDurationMillis)
     }
 
     @Test
@@ -259,12 +273,18 @@ class ArticleSyncUpsertTest {
             content = "Patched content",
             pubDate = 4000L,
             author = "Patched author",
-            imageUrl = "https://example.com/patched.png"
+            imageUrl = "https://example.com/patched.png",
+            enclosureUrl = "https://example.com/patched.mp3",
+            enclosureType = "audio/mpeg",
+            externalUrl = null,
+            mediaDurationMillis = 30_000L
         )
 
         val row = articleDao.getArticleByGuid("dup-guid", feedId)!!
         assertEquals("Patched title", row.title)
         assertEquals(4000L, row.pubDate)
+        assertEquals("https://example.com/patched.mp3", row.enclosureUrl)
+        assertEquals(30_000L, row.mediaDurationMillis)
         // isFavorite stayed true and isRead stayed false: the query cannot reach either column.
         assertTrue(row.isFavorite)
         assertFalse(row.isRead)

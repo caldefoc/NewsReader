@@ -6,6 +6,7 @@ import com.newsreader.data.model.DownloadItem
 import com.newsreader.data.model.DownloadKind
 import com.newsreader.data.model.DownloadStatus
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -214,6 +215,73 @@ class DownloadStoreTest {
     }
 
     @Test
+    fun reclaimInterruptedReopensOnlyTheStalledFetch() = runBlocking {
+        val (store, dao) = newStore()
+        store.register(article(id = 18, imageUrl = "https://cdn.example.com/a.jpg"))
+        store.register(article(id = 18, imageUrl = "https://cdn.example.com/b.jpg"))
+        val stalled = store.nextPending(18)!!
+        store.admit(stalled)
+        val finished = store.nextPending(18)!!
+        store.admit(finished)
+        val doneFile = store.fileFor(finished)
+        doneFile.writeBytes(ByteArray(8))
+        store.complete(finished, doneFile, 8)
+
+        val reclaimed = store.reclaimInterrupted(18)
+
+        assertEquals("the row abandoned mid-file is handed back out", 1, reclaimed)
+        assertEquals(stalled.id, store.nextPending(18)!!.id)
+        assertEquals(DownloadStatus.PENDING, dao.item(stalled.id)!!.status)
+        assertEquals("a finished file is not re-queued", DownloadStatus.COMPLETE, dao.item(finished.id)!!.status)
+        assertEquals(8L, store.currentUsageBytes())
+    }
+
+    @Test
+    fun anInterruptedAttemptReusesItsOwnScratchFileAndRemovalSweepsTheRest() = runBlocking {
+        val (store, _) = newStore()
+        store.register(article(id = 21, enclosureUrl = "https://cdn.example.com/big.mp3", enclosureType = "audio/mpeg"))
+        val interrupted = store.nextPending(21)!!
+        store.admit(interrupted)
+        val scratch = store.scratchFileFor(interrupted)
+        scratch.writeBytes(ByteArray(4_096))
+        store.reclaimInterrupted(21)
+
+        val retried = store.nextPending(21)!!
+        assertEquals("the retry claims the leftover rather than starting a second file",
+            scratch.path, store.scratchFileFor(retried).path)
+        scratch.writeBytes(ByteArray(64))
+        assertEquals(64L, scratch.length())
+        assertEquals(1, store.storageDirectory.listFiles()?.count { it.name.endsWith(".part") })
+
+        store.removeForArticle(21)
+        assertFalse("removing the article takes its partial file with it", scratch.exists())
+
+        File(store.storageDirectory, "download-999.part").writeBytes(ByteArray(16))
+        store.removeAll()
+        assertTrue("a partial with no row left is swept by the bulk removal",
+            store.storageDirectory.listFiles()?.none { it.name.endsWith(".part") } == true)
+    }
+
+    @Test
+    fun playableMediaFollowsTheStoredFileAndIgnoresImages() = runBlocking {
+        val (store, _) = newStore()
+        store.register(article(id = 19, imageUrl = "https://cdn.example.com/lead.jpg"))
+        assertNull("an image alone is not playable media", store.observePlayableMedia(19).first())
+
+        store.register(article(id = 20, enclosureUrl = "https://cdn.example.com/e.mp3", enclosureType = "audio/mpeg"))
+        val media = store.nextPending(20)!!
+        store.admit(media)
+        assertNull("an unfinished download offers nothing", store.observePlayableMedia(20).first())
+        val file = store.fileFor(media)
+        file.writeBytes(ByteArray(16))
+        store.complete(media, file, 16)
+
+        assertEquals(media.id, store.observePlayableMedia(20).first()!!.id)
+        file.delete()
+        assertNull("a file that is no longer on disk must not be offered", store.observePlayableMedia(20).first())
+    }
+
+    @Test
     fun candidatesAreCappedPerArticleAndCleartextOrNonMediaEnclosuresAreIgnored() = runBlocking {
         val quota = DownloadQuota(maxFilesPerArticle = 2)
         val (store, _) = newStore(quota = quota)
@@ -315,9 +383,18 @@ class DownloadStoreTest {
             return 1
         }
 
+        override suspend fun markAdmissionFailed(id: Long, error: String, now: Long): Int {
+            val index = rows.indexOfFirst { it.id == id }
+            if (index < 0 || rows[index].status != DownloadStatus.PENDING) return 0
+            rows[index] = rows[index].copy(
+                status = DownloadStatus.FAILED, error = error, updatedAt = now
+            )
+            return 1
+        }
+
         override suspend fun markFailed(id: Long, error: String, now: Long): Int {
             val index = rows.indexOfFirst { it.id == id }
-            if (index < 0) return 0
+            if (index < 0 || rows[index].status != DownloadStatus.DOWNLOADING) return 0
             rows[index] = rows[index].copy(
                 status = DownloadStatus.FAILED, error = error, updatedAt = now
             )
@@ -326,7 +403,7 @@ class DownloadStoreTest {
 
         override suspend fun markRetry(id: Long, error: String, now: Long): Int {
             val index = rows.indexOfFirst { it.id == id }
-            if (index < 0) return 0
+            if (index < 0 || rows[index].status != DownloadStatus.DOWNLOADING) return 0
             rows[index] = rows[index].copy(
                 status = DownloadStatus.PENDING, error = error, updatedAt = now
             )
@@ -353,9 +430,18 @@ class DownloadStoreTest {
             rows.filter { it.status == DownloadStatus.COMPLETE }.sumOf { it.bytes }
         )
 
-        override suspend fun completedForArticle(articleId: Long): List<DownloadItem> =
-            rows.filter { it.articleId == articleId && it.status == DownloadStatus.COMPLETE }
-                .map { it.copy() }
+        override suspend fun requeueDownloading(articleId: Long, now: Long): Int {
+            var changed = 0
+            for (index in rows.indices) {
+                if (rows[index].articleId == articleId && rows[index].status == DownloadStatus.DOWNLOADING) {
+                    rows[index] = rows[index].copy(
+                        status = DownloadStatus.PENDING, error = null, updatedAt = now
+                    )
+                    changed++
+                }
+            }
+            return changed
+        }
 
         override suspend fun getAll(): List<DownloadItem> = rows.map { it.copy() }
 

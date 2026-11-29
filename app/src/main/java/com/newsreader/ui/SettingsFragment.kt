@@ -201,6 +201,8 @@ class SettingsFragment : PreferenceFragmentCompat(),
 
         // Stage 8: the size bound now configures Glide's LRU disk cache at start-up.
         findPreference<EditTextPreference>("image_cache_size")?.let { pref ->
+            // Reads the persisted setting rather than the preference's own text so the summary can only
+            // ever show a number the next process will actually honour.
             pref.summaryProvider = Preference.SummaryProvider<EditTextPreference> {
                 getString(
                     R.string.image_cache_restart,
@@ -435,11 +437,6 @@ class SettingsFragment : PreferenceFragmentCompat(),
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (key == "image_cache_size") {
-            // The stored value, not the dialog text, is what the next process will read.
-            findPreference<Preference>("image_cache_size")?.notifyChanged()
-            return
-        }
         // The switches on this screen are the schedule's input. Without this the interval a user picks
         // would only take effect at the next reboot, because nothing else re-reads it.
         if (key !in SCHEDULING_KEYS) return

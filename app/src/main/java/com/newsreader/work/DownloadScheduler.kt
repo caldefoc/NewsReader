@@ -29,7 +29,7 @@ object DownloadScheduler {
         val wifiOnly = SettingsRepository(context).wifiOnly || feed?.wifiOnly == true
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
             DownloadWorker.uniqueName(articleId),
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.APPEND,
             DownloadWorker.request(articleId, wifiOnly)
         )
         return inserted + requeued

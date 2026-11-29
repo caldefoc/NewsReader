@@ -1,95 +1,107 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Scrollable because the dialog is shorter than its content in landscape: without this the
+     category spinner and the per-feed checkboxes sit below the clip and cannot be reached. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="@dimen/spacing_medium">
+    android:layout_height="wrap_content">
 
-    <com.google.android.material.textfield.TextInputLayout
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/spacing_small">
+        android:orientation="vertical"
+        android:padding="@dimen/spacing_medium">
 
-        <EditText
-            android:id="@+id/feedName"
+        <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="@string/feed_name_hint"
-            android:inputType="text" />
+            android:layout_marginBottom="@dimen/spacing_small">
 
-    </com.google.android.material.textfield.TextInputLayout>
+            <EditText
+                android:id="@+id/feedName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/feed_name_hint"
+                android:inputType="text"
+                android:minHeight="@dimen/touch_target_min" />
 
-    <com.google.android.material.textfield.TextInputLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/spacing_small">
+        </com.google.android.material.textfield.TextInputLayout>
 
-        <EditText
-            android:id="@+id/feedDisplayName"
+        <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="@string/feed_display_name_hint"
-            android:inputType="text" />
+            android:layout_marginBottom="@dimen/spacing_small"
+            app:helperText="@string/feed_display_name_helper"
+            app:helperTextEnabled="true">
 
-    </com.google.android.material.textfield.TextInputLayout>
+            <EditText
+                android:id="@+id/feedDisplayName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/feed_display_name_hint"
+                android:inputType="text"
+                android:minHeight="@dimen/touch_target_min" />
 
-    <com.google.android.material.textfield.TextInputLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="@dimen/spacing_small">
+        </com.google.android.material.textfield.TextInputLayout>
 
-        <EditText
-            android:id="@+id/feedUrl"
+        <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="@string/feed_url_hint"
-            android:inputType="textUri" />
+            android:layout_marginBottom="@dimen/spacing_small">
 
-    </com.google.android.material.textfield.TextInputLayout>
+            <EditText
+                android:id="@+id/feedUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/feed_url_hint"
+                android:inputType="textUri"
+                android:minHeight="@dimen/touch_target_min" />
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/spacing_small"
-        android:layout_marginBottom="@dimen/spacing_tiny"
-        android:labelFor="@id/categorySpinner"
-        android:text="@string/category_label"
-        android:textAppearance="@style/TextAppearance.AppCompat.Caption" />
+        </com.google.android.material.textfield.TextInputLayout>
 
-    <Spinner
-        android:id="@+id/categorySpinner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="@dimen/touch_target_min" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/spacing_small"
+            android:layout_marginBottom="@dimen/spacing_tiny"
+            android:labelFor="@id/categorySpinner"
+            android:text="@string/category_label"
+            android:textAppearance="@style/TextAppearance.AppCompat.Caption" />
 
-    <!-- Intentionally hidden until their implementations land (plan Stage 2: hide rather than
-         present nonfunctional controls). downloadAllPictures has no consumer that fetches
-         images, and retrieveFullText currently injects raw whole-page HTML into the content
-         column. ReleaseReadinessLayoutTest.unsupportedPerFeedControlsAreHidden pins this state;
-         enable these controls together with their Stage 7 / Stage 8 implementations.
-    -->
-    <CheckBox
-        android:id="@+id/checkRetrieveFullText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/spacing_compact"
-        android:minHeight="@dimen/touch_target_min"
-        android:text="@string/retrieve_full_text"
-        android:visibility="gone" />
+        <Spinner
+            android:id="@+id/categorySpinner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/touch_target_min" />
 
-    <CheckBox
-        android:id="@+id/checkDownloadAllPictures"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="@dimen/touch_target_min"
-        android:text="@string/download_all_pictures"
-        android:visibility="gone" />
+        <!-- The two controls moved in opposite directions and ReleaseReadinessLayoutTest pins each one:
+             Stage 7 replaced raw-HTML injection with Readability-style extraction into reader_content,
+             so hiding retrieveFullText would strand a working setting; downloadAllPictures still has no
+             image-fetching consumer, so it stays out of the UI rather than presenting a dead control.
+        -->
+        <CheckBox
+            android:id="@+id/checkRetrieveFullText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/spacing_compact"
+            android:minHeight="@dimen/touch_target_min"
+            android:text="@string/retrieve_full_text" />
 
-    <CheckBox
-        android:id="@+id/checkWifiOnly"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="@dimen/touch_target_min"
-        android:text="@string/wifi_only_update" />
+        <CheckBox
+            android:id="@+id/checkDownloadAllPictures"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/touch_target_min"
+            android:text="@string/download_all_pictures"
+            android:visibility="gone" />
 
-</LinearLayout>
+        <CheckBox
+            android:id="@+id/checkWifiOnly"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/touch_target_min"
+            android:text="@string/wifi_only_update" />
+
+    </LinearLayout>
+
+</ScrollView>

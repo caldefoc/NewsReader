@@ -69,9 +69,11 @@ class NewsReaderDatabaseMigration5To6Test {
                 migrated.lastSyncAttemptTime
             )
             assertNull(migrated.lastSyncError)
+            // Later stages append migrations to the same registered list, so the file has to reach the end
+            // of that chain; Room validates every migrated table against the entities when it opens.
             assertEquals(
-                "the file must actually be at the current schema version after the whole chain runs",
-                CURRENT_DATABASE_VERSION,
+                "the file must actually be migrated through the registered chain",
+                NewsReaderDatabase.MIGRATIONS.maxOf { it.endVersion },
                 userVersion()
             )
 
@@ -219,13 +221,6 @@ class NewsReaderDatabaseMigration5To6Test {
     }
 
     private companion object {
-        /**
-         * The branch's schema version. This test upgrades with the full [NewsReaderDatabase.MIGRATIONS]
-         * chain, so it advances with every later stage; the 5 -> 6 columns are still what the assertions
-         * above exercise, but the file's final `user_version` is the tip version.
-         */
-        const val CURRENT_DATABASE_VERSION = 10
-
         /** Taken from schemas/…/5.json, which is what the shipped v5 build recorded. */
         const val V5_IDENTITY_HASH = "43ccb9d068395270fdf621e55aa09ee1"
     }

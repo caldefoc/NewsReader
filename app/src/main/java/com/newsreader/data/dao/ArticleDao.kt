@@ -39,8 +39,8 @@ interface ArticleDao {
      * ordering active and the id tie-breaker keeps equal timestamps deterministic.
      *
      * Search covers the title, the feed-owned body (description/content) and any extracted reader HTML,
-     * which is the same text the detail screen renders. LIKE is intentionally case-insensitive for
-     * ASCII and works on every API level without an FTS table.
+     * which is the same text the detail screen renders. Substring matching is intentionally
+     * case-insensitive for ASCII and treats SQL wildcard characters as ordinary text.
      */
     @Query("""
         SELECT a.* FROM articles AS a
@@ -61,11 +61,11 @@ interface ArticleDao {
         )
         AND (
             :search = ''
-            OR a.title LIKE '%' || :search || '%'
-            OR a.description LIKE '%' || :search || '%'
-            OR a.content LIKE '%' || :search || '%'
-            OR a.author LIKE '%' || :search || '%'
-            OR rc.html LIKE '%' || :search || '%'
+            OR instr(lower(a.title), lower(:search)) > 0
+            OR instr(lower(a.description), lower(:search)) > 0
+            OR instr(lower(a.content), lower(:search)) > 0
+            OR instr(lower(a.author), lower(:search)) > 0
+            OR instr(lower(rc.html), lower(:search)) > 0
         )
         ORDER BY
             CASE WHEN :sortNewestFirst = 1 THEN a.pubDate END DESC,

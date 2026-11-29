@@ -3,6 +3,12 @@
     <!-- One place for the few dimensions that are structural rather than per-screen. -->
     <dimen name="drawer_width">288dp</dimen>
     <dimen name="touch_target_min">48dp</dimen>
+    <!--
+        The app bar is pinned to 56dp instead of ?attr/actionBarSize, which is 64dp under
+        Theme.Material3. In landscape at 200% font scale the reader keeps only what the header leaves,
+        and the extra 8dp drops it below the 80dp floor ArticleDetailSecurityTest measures.
+    -->
+    <dimen name="toolbar_height">56dp</dimen>
     <dimen name="spacing_xxs">2dp</dimen>
     <dimen name="spacing_tiny">4dp</dimen>
     <dimen name="spacing_small">8dp</dimen>
@@ -15,5 +21,7 @@
     <dimen name="text_size_section">14sp</dimen>
     <dimen name="text_size_body">16sp</dimen>
     <dimen name="article_thumbnail_height">140dp</dimen>
+    <!-- FAB (56dp) + its margin, so the last article row can be scrolled clear of it. -->
+    <dimen name="list_fab_clearance">88dp</dimen>
     <dimen name="drawer_header_vertical_padding">20dp</dimen>
 </resources>

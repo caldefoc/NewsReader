@@ -31,7 +31,6 @@ import com.newsreader.R
 import com.newsreader.data.download.DownloadStore
 import com.newsreader.data.model.Article
 import com.newsreader.data.model.DownloadItem
-import com.newsreader.data.model.DownloadKind
 import com.newsreader.data.model.ReaderContent
 import com.newsreader.service.RssParser
 import com.newsreader.service.reader.HtmlSanitizer
@@ -41,6 +40,7 @@ import com.newsreader.work.DownloadScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -75,8 +75,25 @@ class ArticleDetailActivity : AppCompatActivity() {
         setupToolbar()
         webView = findViewById(R.id.articleWebView)
         configureWebView()
+        watchPlayableMedia()
         markReadOnFirstLoad = savedInstanceState == null
         observeArticle()
+    }
+
+    /**
+     * Keeps the local-playback entry in sync with the downloads table for as long as this article is
+     * open, so a download that finishes here shows its menu item without a rebuild. The collector is the
+     * only reader of [downloadedMedia]; the table is small and scoped to one article.
+     */
+    private fun watchPlayableMedia() {
+        lifecycleScope.launch {
+            downloadStore.observePlayableMedia(articleId)
+                .flowOn(Dispatchers.IO)
+                .collect { item ->
+                    downloadedMedia = item
+                    invalidateOptionsMenu()
+                }
+        }
     }
 
     override fun onResume() {
@@ -202,13 +219,26 @@ class ArticleDetailActivity : AppCompatActivity() {
                 feed?.getEffectiveDisplayName() ?: getString(R.string.unknown_source)
             findViewById<TextView>(R.id.articleDate).text = formatDate(article.pubDate)
         }
-        lifecycleScope.launch {
-            downloadedMedia = downloadStore.completedForArticle(article.id)
-                .firstOrNull { item ->
-                    item.kind == DownloadKind.MEDIA &&
-                        item.localPath?.let { path -> File(path).isFile } == true
-                }
-            invalidateOptionsMenu()
+        applyExternalNotice(article)
+    }
+
+    /**
+     * JSON Feed `external_url` means the publisher is pointing at someone else's page rather than
+     * writing about it, so the destination is labelled as external instead of being presented as this
+     * article. The item's own link still opens from the toolbar.
+     */
+    private fun applyExternalNotice(article: Article) {
+        val notice = findViewById<TextView>(R.id.externalNotice)
+        val external = article.externalUrl?.takeIf { url -> url.isNotBlank() && url != article.link }
+        if (external == null) {
+            notice.visibility = View.GONE
+        } else {
+            val host = external.substringAfter("://", external)
+                .substringBefore('/')
+                .substringBefore('?')
+            notice.text = getString(R.string.external_destination_notice, host)
+            notice.setOnClickListener { openInBrowser(external) }
+            notice.visibility = View.VISIBLE
         }
     }
 

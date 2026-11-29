@@ -20,6 +20,9 @@ import com.newsreader.data.prefs.SettingsRepository
 import com.newsreader.data.remote.FeedFetchException
 import com.newsreader.data.remote.FeedUrlPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -71,13 +74,20 @@ class DownloadWorker(
             DownloadNetworkPolicy.Decision.ALLOWED -> Unit
         }
 
+        // Reclaim before looking for work. A row still marked DOWNLOADING here was left by a process that
+        // died mid-file: nextPending would skip it, the loop would find nothing, and this run would report
+        // success while the article stayed unsaveable.
+        store.reclaimInterrupted(articleId)
+
         var shouldRetry = false
         while (true) {
             val item = store.nextPending(articleId) ?: break
             when (val admission = store.admit(item)) {
                 DownloadAdmission.QuotaExceeded, DownloadAdmission.AlreadyClaimed -> Unit
                 is DownloadAdmission.Granted -> {
-                    when (val outcome = fetch(store, admission.item, admission.byteLimit)) {
+                    val outcome = fetch(store, admission.item, admission.byteLimit)
+                    currentCoroutineContext().ensureActive()
+                    when (outcome) {
                         is FetchOutcome.Success -> store.complete(admission.item, outcome.file, outcome.bytes)
                         is FetchOutcome.TooLarge -> store.fail(
                             item.id,
@@ -107,7 +117,7 @@ class DownloadWorker(
         if (shouldRetry) Result.retry() else Result.success()
     }
 
-    private fun fetch(store: DownloadStore, item: DownloadItem, maxBytes: Long): FetchOutcome {
+    private suspend fun fetch(store: DownloadStore, item: DownloadItem, maxBytes: Long): FetchOutcome {
         var current: HttpUrl = try {
             FeedUrlPolicy.parse(item.url).also { FeedUrlPolicy.checkFetchAllowed(it, false) }
         } catch (_: FeedFetchException) {
@@ -116,78 +126,86 @@ class DownloadWorker(
 
         var redirects = 0
         while (true) {
-            val response = try {
-                CLIENT.newCall(
-                    Request.Builder()
-                        .url(current)
-                        .header("Accept", ACCEPT_HEADER)
-                        // No transparent gzip: the byte limit must count what reaches the disk.
-                        .header("Accept-Encoding", "identity")
-                        .build()
-                ).execute()
-            } catch (_: IOException) {
-                return FetchOutcome.Retryable("Could not reach the download server")
-            }
-
-            val code = response.code
-            if (code in REDIRECT_CODES) {
-                val location = response.header("Location")
-                response.close()
-                val next = try {
-                    FeedUrlPolicy.redirect(current, location).also {
-                        FeedUrlPolicy.checkFetchAllowed(it, false, current)
-                    }
-                } catch (_: FeedFetchException) {
-                    return FetchOutcome.Permanent("The download server redirected to an unsafe address")
-                }
-                if (++redirects > MAX_REDIRECTS) {
-                    return FetchOutcome.Permanent("Too many redirects")
-                }
-                current = next
-                continue
-            }
-
-            response.use {
-                if (code != HTTP_OK) return statusOutcome(code)
-                val body = it.body ?: return FetchOutcome.Retryable("The download server sent no data")
-                if (!acceptableContentType(it.header("Content-Type"))) {
-                    return FetchOutcome.Permanent("The server returned an unsupported file type")
-                }
-                val declared = body.contentLength()
-                if (declared > maxBytes) return FetchOutcome.TooLarge
-
-                val target = store.fileFor(item)
-                val temp = try {
-                    File.createTempFile("download-", ".part", store.storageDirectory)
+            val call = CLIENT.newCall(
+                Request.Builder()
+                    .url(current)
+                    .header("Accept", ACCEPT_HEADER)
+                    // No transparent gzip: the byte limit must count what reaches the disk.
+                    .header("Accept-Encoding", "identity")
+                    .build()
+            )
+            val cancellation = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+            try {
+                val response = try {
+                    call.execute()
                 } catch (_: IOException) {
-                    return FetchOutcome.Permanent("Could not create the download file")
+                    currentCoroutineContext().ensureActive()
+                    return FetchOutcome.Retryable("Could not reach the download server")
                 }
-                try {
-                    val bytes = copyBounded(body.byteStream(), temp, maxBytes)
-                    if (bytes <= 0L) return FetchOutcome.Permanent("The downloaded file was empty")
-                    if (target.exists()) target.delete()
-                    if (!temp.renameTo(target)) {
-                        temp.copyTo(target, overwrite = true)
-                        temp.delete()
+
+                val code = response.code
+                if (code in REDIRECT_CODES) {
+                    val location = response.header("Location")
+                    response.close()
+                    val next = try {
+                        FeedUrlPolicy.redirect(current, location).also {
+                            FeedUrlPolicy.checkFetchAllowed(it, false, current)
+                        }
+                    } catch (_: FeedFetchException) {
+                        return FetchOutcome.Permanent("The download server redirected to an unsafe address")
                     }
-                    return FetchOutcome.Success(target, bytes)
-                } catch (_: TooLargeDownload) {
-                    return FetchOutcome.TooLarge
-                } catch (_: IOException) {
-                    return FetchOutcome.Retryable("The download was interrupted")
-                } finally {
-                    if (temp.exists()) temp.delete()
+                    if (++redirects > MAX_REDIRECTS) {
+                        return FetchOutcome.Permanent("Too many redirects")
+                    }
+                    current = next
+                    continue
                 }
+
+                response.use {
+                    if (code != HTTP_OK) return statusOutcome(code)
+                    val body = it.body ?: return FetchOutcome.Retryable("The download server sent no data")
+                    if (!acceptableContentType(it.header("Content-Type"))) {
+                        return FetchOutcome.Permanent("The server returned an unsupported file type")
+                    }
+                    val declared = body.contentLength()
+                    if (declared > maxBytes) return FetchOutcome.TooLarge
+
+                    val target = store.fileFor(item)
+                    // Row-derived scratch name: an interrupted attempt leaves a file its own next attempt
+                    // overwrites, so repeats cannot accumulate partials the way a random temp name would.
+                    val temp = store.scratchFileFor(item)
+                    try {
+                        val bytes = copyBounded(body.byteStream(), temp, maxBytes)
+                        if (bytes <= 0L) return FetchOutcome.Permanent("The downloaded file was empty")
+                        if (target.exists()) target.delete()
+                        if (!temp.renameTo(target)) {
+                            temp.copyTo(target, overwrite = true)
+                            temp.delete()
+                        }
+                        return FetchOutcome.Success(target, bytes)
+                    } catch (_: TooLargeDownload) {
+                        return FetchOutcome.TooLarge
+                    } catch (_: IOException) {
+                        currentCoroutineContext().ensureActive()
+                        return FetchOutcome.Retryable("The download was interrupted")
+                    } finally {
+                        if (temp.exists()) temp.delete()
+                    }
+                }
+            } finally {
+                cancellation.dispose()
             }
         }
     }
 
-    private fun copyBounded(input: InputStream, target: File, maxBytes: Long): Long {
+    private suspend fun copyBounded(input: InputStream, target: File, maxBytes: Long): Long {
         var total = 0L
         FileOutputStream(target).use { output ->
             val buffer = ByteArray(BUFFER_BYTES)
             while (true) {
+                currentCoroutineContext().ensureActive()
                 val read = input.read(buffer)
+                currentCoroutineContext().ensureActive()
                 if (read == -1) break
                 total += read
                 if (total > maxBytes) throw TooLargeDownload()

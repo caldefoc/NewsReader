@@ -99,6 +99,27 @@ class RssSyncServiceErrorTest {
         }
     }
 
+    @Test
+    fun syncFailuresUseReadableFeedDisplayNames() {
+        val unreadableParser = mockk<RssParser>().also {
+            coEvery { it.parseFeed(feed.url, feed.id) } returns Pair(null, emptyList())
+        }
+        val unreadable = feed.copy(name = "BBC%20News")
+        val unreadableOutcome = withParser(unreadableParser) {
+            runBlocking { RssSyncService.syncFeed(unreadable, mockk(relaxed = true), mockk<Context>()) }
+        } as FeedSyncOutcome.Failed
+        assertEquals("BBC News", unreadableOutcome.failure.feedName)
+
+        val offlineParser = mockk<RssParser>().also {
+            coEvery { it.parseFeed(feed.url, feed.id) } throws IOException("offline")
+        }
+        val customName = feed.copy(name = "BBC%20News", displayName = "My News")
+        val offlineOutcome = withParser(offlineParser) {
+            runBlocking { RssSyncService.syncFeed(customName, mockk(relaxed = true), mockk<Context>()) }
+        } as FeedSyncOutcome.Failed
+        assertEquals("My News", offlineOutcome.failure.feedName)
+    }
+
     private fun withParser(parser: RssParser, block: () -> FeedSyncOutcome): FeedSyncOutcome {
         val original = RssSyncService.parser
         RssSyncService.parser = parser

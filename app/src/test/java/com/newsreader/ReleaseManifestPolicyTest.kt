@@ -71,13 +71,15 @@ class ReleaseManifestPolicyTest {
             0,
             hiddenManifestInt("fullBackupContent")
         )
-        // Robolectric 4.14's manifest parser does not populate dataExtractionRulesRes, so this one
-        // reference is checked on the merged manifest the device actually installs.
-        val mergedManifest = java.io.File("build/intermediates/merged_manifest/debug/AndroidManifest.xml")
-        assertTrue("merged manifest must exist at ${mergedManifest.absolutePath}", mergedManifest.exists())
+        // Robolectric's manifest parser does not populate dataExtractionRulesRes, so this one
+        // reference is checked on the merged manifest the device actually installs. AGP nests that
+        // file under a task-named directory that moves between releases, so it is located by search
+        // rather than by a hardcoded path.
+        val mergedManifest = findMergedManifest()
+        assertTrue("merged manifest must exist under app/build/intermediates/merged_manifest", mergedManifest != null)
         assertTrue(
             "dataExtractionRules must reference explicit rules",
-            mergedManifest.readText().contains("android:dataExtractionRules=\"@xml/data_extraction_rules\"")
+            mergedManifest!!.readText().contains("android:dataExtractionRules=\"@xml/data_extraction_rules\"")
         )
 
         val includes = parseIncludes("backup_rules")
@@ -158,6 +160,16 @@ class ReleaseManifestPolicyTest {
     // and the manifest parser populates it from the merged manifest exactly as the platform does.
     private fun hiddenManifestInt(fieldName: String): Int =
         ApplicationInfo::class.java.getField(fieldName).getInt(application.applicationInfo)
+
+    /**
+     * The debug merged manifest, located by walking the merged-manifest output directory. The newest
+     * file wins so a leftover from an older AGP layout cannot satisfy the assertions above.
+     */
+    private fun findMergedManifest(): java.io.File? =
+        java.io.File("build/intermediates/merged_manifest")
+            .walkTopDown()
+            .filter { it.name == "AndroidManifest.xml" && "debug" in it.path.replace('\\', '/').split('/') }
+            .maxByOrNull { it.lastModified() }
 
     private fun parseIncludes(resourceName: String): Set<Pair<String, String>> {
         val parser = xmlResource(resourceName)

@@ -19,7 +19,7 @@
         <androidx.appcompat.widget.Toolbar
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
-            android:layout_height="?attr/actionBarSize"
+            android:layout_height="@dimen/toolbar_height"
             android:background="?attr/colorPrimary"
             app:logo="@mipmap/ic_launcher_foreground"
             app:popupTheme="@style/Theme.NewsReader.PopupOverlay" />

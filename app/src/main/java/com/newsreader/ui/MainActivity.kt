@@ -15,7 +15,6 @@ import android.widget.Toast
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.view.ViewCompat
@@ -70,18 +69,6 @@ class MainActivity : AppCompatActivity() {
     private val feedMap = mutableMapOf<Long, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Apply dark mode BEFORE super.onCreate()
-        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
-        val darkMode = prefs.getBoolean("dark_mode", false)
-        android.util.Log.d("MainActivity", "onCreate - Dark mode from prefs: $darkMode")
-
-        val nightMode = if (darkMode) {
-            AppCompatDelegate.MODE_NIGHT_YES
-        } else {
-            AppCompatDelegate.MODE_NIGHT_NO
-        }
-        delegate.localNightMode = nightMode
-
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         applyEdgeToEdge(R.id.root, R.id.appBarLayout)
@@ -119,7 +106,6 @@ class MainActivity : AppCompatActivity() {
         setupRecyclerView()
         setupFilters()
         setupFab()
-        restoreSourceSubtitle()
         observeArticles()
     }
 
@@ -129,7 +115,6 @@ class MainActivity : AppCompatActivity() {
         if (applyNotificationSource(intent)) {
             searchView?.setQuery("", false)
             articleListViewModel.setSearch("")
-            restoreSourceSubtitle()
         }
     }
 
@@ -150,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.subtitle = getString(R.string.all_feeds)
+        supportActionBar?.setDisplayShowTitleEnabled(false)
     }
 
     /**
@@ -201,7 +186,7 @@ class MainActivity : AppCompatActivity() {
                 ) { feeds, categories, counts -> Triple(feeds, categories, counts) }
                     .collectLatest { (feeds, categories, counts) ->
                         feedMap.clear()
-                        feeds.forEach { feedMap[it.id] = feed.getEffectiveDisplayName() }
+                        feeds.forEach { feedMap[it.id] = it.getEffectiveDisplayName() }
                         rebuildDrawer(feeds, categories, counts)
                     }
             }
@@ -217,27 +202,19 @@ class MainActivity : AppCompatActivity() {
         drawerItems.removeAllViews()
 
         addDrawerRow(getString(R.string.all_articles), 0) {
-            selectSource(ArticleQuery.Source.All, ArticleQuery.Filter.ALL, getString(R.string.all_feeds))
+            selectSource(ArticleQuery.Source.All, ArticleQuery.Filter.ALL)
         }
         addDrawerRow(getString(R.string.unread), unread.values.sum()) {
-            selectSource(ArticleQuery.Source.All, ArticleQuery.Filter.UNREAD, getString(R.string.all_feeds))
+            selectSource(ArticleQuery.Source.All, ArticleQuery.Filter.UNREAD)
         }
         addDrawerRow(getString(R.string.favorites), 0) {
-            selectSource(
-                ArticleQuery.Source.All,
-                ArticleQuery.Filter.FAVORITES,
-                getString(R.string.all_feeds)
-            )
+            selectSource(ArticleQuery.Source.All, ArticleQuery.Filter.FAVORITES)
         }
         addDrawerRow(
             getString(R.string.favorite_feeds),
             feeds.filter { it.isFavorite }.sumOf { unread[it.id] ?: 0 }
         ) {
-            selectSource(
-                ArticleQuery.Source.FavoriteFeeds,
-                ArticleQuery.Filter.ALL,
-                getString(R.string.favorite_feeds)
-            )
+            selectSource(ArticleQuery.Source.FavoriteFeeds, ArticleQuery.Filter.ALL)
         }
 
         if (categories.isNotEmpty()) {
@@ -247,41 +224,34 @@ class MainActivity : AppCompatActivity() {
                     .filter { it.categoryId == category.id }
                     .sumOf { unread[it.id] ?: 0 }
                 addDrawerRow(category.name, categoryUnread) {
-                    selectSource(
-                        ArticleQuery.Source.Category(category.id),
-                        ArticleQuery.Filter.ALL,
-                        category.name
-                    )
+                    selectSource(ArticleQuery.Source.Category(category.id), ArticleQuery.Filter.ALL)
                 }
             }
         }
 
         val uncategorizedFeeds = feeds.filter { it.categoryId == null }
-        if (uncategorizedFeeds.isNotEmpty()) {
+        if (categories.isNotEmpty() && uncategorizedFeeds.isNotEmpty()) {
             addDrawerSection(getString(R.string.uncategorized))
             addDrawerRow(
                 getString(R.string.uncategorized),
                 uncategorizedFeeds.sumOf { unread[it.id] ?: 0 }
             ) {
-                selectSource(
-                    ArticleQuery.Source.Uncategorized,
-                    ArticleQuery.Filter.ALL,
-                    getString(R.string.uncategorized)
-                )
+                selectSource(ArticleQuery.Source.Uncategorized, ArticleQuery.Filter.ALL)
             }
             uncategorizedFeeds.forEach { feed -> addFeedRow(feed, unread[feed.id] ?: 0) }
         }
 
         if (feeds.isNotEmpty()) {
             addDrawerSection(getString(R.string.feeds))
-            feeds.forEach { feed -> addFeedRow(feed, unread[feed.id] ?: 0) }
+            feeds.filter { categories.isEmpty() || it.categoryId != null }
+                .forEach { feed -> addFeedRow(feed, unread[feed.id] ?: 0) }
         }
     }
 
     private fun addFeedRow(feed: Feed, unreadCount: Int) {
         val name = feed.getEffectiveDisplayName()
         addDrawerRow(name, unreadCount, feed = feed) {
-            selectSource(ArticleQuery.Source.Feed(feed.id), ArticleQuery.Filter.ALL, name)
+            selectSource(ArticleQuery.Source.Feed(feed.id), ArticleQuery.Filter.ALL)
         }
     }
 
@@ -476,10 +446,8 @@ class MainActivity : AppCompatActivity() {
         val filterAll = findViewById<Chip>(R.id.filterAll)
         val filterUnread = findViewById<Chip>(R.id.filterUnread)
         val filterFavorites = findViewById<Chip>(R.id.filterFavorites)
-        val filterNewest = findViewById<Chip>(R.id.filterNewest)
-        val filterOldest = findViewById<Chip>(R.id.filterOldest)
         val articleFilterGroup = findViewById<ChipGroup>(R.id.articleFilterChipGroup)
-        val sortGroup = findViewById<ChipGroup>(R.id.sortChipGroup)
+        findViewById<ImageButton>(R.id.sortOrderButton).setOnClickListener(::showSortPopup)
 
         filterAll.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) articleListViewModel.setFilter(ArticleQuery.Filter.ALL)
@@ -490,13 +458,6 @@ class MainActivity : AppCompatActivity() {
         filterFavorites.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) articleListViewModel.setFilter(ArticleQuery.Filter.FAVORITES)
         }
-        filterNewest.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) articleListViewModel.setNewestFirst(true)
-        }
-        filterOldest.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) articleListViewModel.setNewestFirst(false)
-        }
-
         // The query is the single owner; the chips are a view of it. Without this mirror, a drawer
         // selection or a notification intent could change the filter while the chips kept claiming
         // something else. ChipGroup.check keeps exactly one chip selected, so selectionRequired never
@@ -512,13 +473,40 @@ class MainActivity : AppCompatActivity() {
                     if (articleFilterGroup.checkedChipId != filterId) {
                         articleFilterGroup.check(filterId)
                     }
-                    val sortId = if (query.newestFirst) R.id.filterNewest else R.id.filterOldest
-                    if (sortGroup.checkedChipId != sortId) {
-                        sortGroup.check(sortId)
-                    }
+                    updateSortButton(query.newestFirst)
                 }
             }
         }
+    }
+
+    private fun updateSortButton(newestFirst: Boolean) {
+        val button = findViewById<ImageButton>(R.id.sortOrderButton)
+        button.setImageResource(
+            if (newestFirst) R.drawable.ic_sort_newest_24 else R.drawable.ic_sort_oldest_24
+        )
+        button.contentDescription = getString(
+            if (newestFirst) R.string.sort_newest else R.string.sort_oldest
+        )
+    }
+
+    private fun showSortPopup(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, 0, 0, R.string.filter_newest)
+        popup.menu.add(0, 1, 1, R.string.filter_oldest)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                0 -> {
+                    articleListViewModel.setNewestFirst(true)
+                    true
+                }
+                1 -> {
+                    articleListViewModel.setNewestFirst(false)
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
     }
 
     private fun setupFab() {
@@ -529,39 +517,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.emptyStateAction).setOnClickListener(addFeedListener)
     }
 
-    private fun selectSource(source: ArticleQuery.Source, filter: ArticleQuery.Filter, title: String) {
+    private fun selectSource(source: ArticleQuery.Source, filter: ArticleQuery.Filter) {
         articleListViewModel.setSource(source)
         articleListViewModel.setFilter(filter)
-        supportActionBar?.subtitle = title
         drawerLayout.closeDrawers()
-    }
-
-    private fun restoreSourceSubtitle() {
-        val source = articleListViewModel.query.value.source
-        when (source) {
-            ArticleQuery.Source.All -> supportActionBar?.subtitle = getString(R.string.all_feeds)
-            ArticleQuery.Source.Uncategorized -> {
-                supportActionBar?.subtitle = getString(R.string.uncategorized)
-            }
-            ArticleQuery.Source.FavoriteFeeds -> {
-                supportActionBar?.subtitle = getString(R.string.favorite_feeds)
-            }
-            is ArticleQuery.Source.Feeds -> supportActionBar?.subtitle = getString(R.string.updated_feeds)
-            is ArticleQuery.Source.Feed -> lifecycleScope.launch {
-                val title = repository.getFeedById(source.id)?.getEffectiveDisplayName()
-                    ?: getString(R.string.feeds)
-                if (articleListViewModel.query.value.source == source) {
-                    supportActionBar?.subtitle = title
-                }
-            }
-            is ArticleQuery.Source.Category -> lifecycleScope.launch {
-                val title = repository.getCategoryById(source.id)?.name
-                    ?: getString(R.string.categories)
-                if (articleListViewModel.query.value.source == source) {
-                    supportActionBar?.subtitle = title
-                }
-            }
-        }
     }
 
     private fun observeArticles() {
@@ -592,7 +551,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderEmptyState(emptyText: TextView, emptyAction: View) {
+    private suspend fun renderEmptyState(emptyText: TextView, emptyAction: View) {
         val query = articleListViewModel.query.value
         val textRes = when {
             query.search.isNotBlank() -> R.string.no_search_results

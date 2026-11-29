@@ -1,13 +1,3 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed-icon (API 33+) silhouette: a reading list of three article lines, kept inside the
-     66dp adaptive-icon safe zone so no launcher mask clips it. Only alpha is significant; the
-     system supplies the tint. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M38,34h32a3,3 0 0 1 3,3v6a3,3 0 0 1 -3,3H38a3,3 0 0 1 -3,-3v-6a3,3 0 0 1 3,-3zM38,50h32a3,3 0 0 1 3,3v6a3,3 0 0 1 -3,3H38a3,3 0 0 1 -3,-3v-6a3,3 0 0 1 3,-3zM38,66h20a3,3 0 0 1 3,3v6a3,3 0 0 1 -3,3H38a3,3 0 0 1 -3,-3v-6a3,3 0 0 1 3,-3z" />
-</vector>
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/ic_launcher_monochrome_bitmap" />

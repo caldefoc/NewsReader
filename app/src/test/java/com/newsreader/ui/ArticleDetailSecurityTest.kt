@@ -3,10 +3,11 @@ package com.newsreader.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.widget.Toolbar
 import androidx.test.core.app.ApplicationProvider
@@ -16,6 +17,7 @@ import com.newsreader.data.model.Article
 import com.newsreader.data.model.Feed
 import com.newsreader.data.repository.NewsRepository
 import com.newsreader.service.RssParser
+import com.newsreader.util.NetworkStatus
 import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +62,11 @@ class ArticleDetailSecurityTest {
         coEvery { repository.updateFavoriteStatus(any(), any()) } just Runs
         coEvery { repository.getReaderContent(any()) } returns null
         coEvery { repository.saveReaderContent(any()) } just Runs
+        // Stage 8 gates extraction, image requests and the offline banner on connectivity, and Robolectric
+        // reports no network by default. These tests describe online rendering; the one case that does not
+        // restates the answer inside the test.
+        mockkObject(NetworkStatus)
+        every { NetworkStatus.isOnline(any()) } returns true
         original = field.get(app)
         field.set(app, lazyOf(repository))
     }
@@ -82,9 +89,10 @@ class ArticleDetailSecurityTest {
         }
         assertNotNull("Reader load must finish", shadowOf(view).lastLoadDataWithBaseURL)
     }
-    private fun request(url: String, mainFrame: Boolean = true): WebResourceRequest = mockk {
+    private fun request(url: String, mainFrame: Boolean = true, accept: String? = null): WebResourceRequest = mockk {
         every { getUrl() } returns Uri.parse(url)
         every { isForMainFrame } returns mainFrame
+        every { requestHeaders } returns if (accept == null) emptyMap() else mapOf("Accept" to accept)
     }
 
     @Test fun securitySettingsInstalledBeforeRepositoryReturns() {
@@ -143,6 +151,26 @@ class ArticleDetailSecurityTest {
             })
         }
         coVerify(exactly = 0) { repository.updateContent(any(), any()) }
+    }
+
+    /**
+     * Stage 8's offline gate: with no network the screen says so, spends no request on extraction, and
+     * answers image loads locally instead of letting the WebView time out against a dead connection.
+     */
+    @Test fun offlineLabelsTheScreenSkipsExtractionAndServesImagePlaceholders() {
+        article = article.copy(content = "", description = "")
+        every { NetworkStatus.isOnline(any()) } returns false
+        mockkConstructor(RssParser::class)
+        val c = launch(); val view = web(c); awaitLoad(view)
+        coVerify(exactly = 0) { anyConstructed<RssParser>().fetchFullContent(any()) }
+        assertEquals(android.view.View.VISIBLE, c.get().findViewById<TextView>(R.id.offlineStatusText).visibility)
+        val load = shadowOf(view).lastLoadDataWithBaseURL
+        assertTrue("an uncached picture reserves a visible box", load.data.contains("min-height"))
+        assertEquals(137, view.webViewClient.shouldInterceptRequest(view, "https://example.org/shot.png")!!.data.read())
+        assertEquals(137, view.webViewClient.shouldInterceptRequest(
+            view, request("https://example.org/episode", false, accept = "image/*")
+        )!!.data.read())
+        assertNull("a non-image request is still allowed to try", view.webViewClient.shouldInterceptRequest(view, request("https://example.org/page", false)))
     }
 
     @Test fun existingReaderContentIsRenderedWithoutRefetching() {
@@ -224,12 +252,13 @@ class ArticleDetailSecurityTest {
         assertTrue(ShadowToast.getTextOfLatestToast().toString().contains("browser", ignoreCase = true))
     }
 
-    @Test fun viewportHasWeightNoNestedScrollOrShareFabAndGenericToolbarTitle() {
+    @Test fun viewportUsesConstraintsWithoutNestedScrollOrShareFabAndKeepsGenericToolbarTitle() {
         val c = launch(); val view = web(c); awaitLoad(view)
         assertEquals(c.get().getString(R.string.app_name), c.get().supportActionBar!!.title)
-        val params = view.layoutParams as LinearLayout.LayoutParams
+        val params = view.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
         assertEquals(0, params.height)
-        assertEquals(1f, params.weight)
+        assertEquals(0, params.bottomToBottom)
+        assertEquals(R.id.offlineStatusText, params.topToBottom)
         assertEquals(0, view.minimumHeight)
         var parent = view.parent
         while (parent != null) {
@@ -250,7 +279,7 @@ class ArticleDetailSecurityTest {
         val c = launch(); val view = web(c); awaitLoad(view)
         c.visible()
         val activity = c.get()
-        val root = view.parent as LinearLayout
+        val root = activity.findViewById<android.view.View>(R.id.root)
         val density = activity.resources.displayMetrics.density
         // Reserve 48dp for system bars in a 640x360dp landscape window.
         val width = (640 * density).toInt()
@@ -261,11 +290,11 @@ class ArticleDetailSecurityTest {
         val title = activity.findViewById<TextView>(R.id.articleTitle)
         val source = activity.findViewById<TextView>(R.id.articleSource)
         val date = activity.findViewById<TextView>(R.id.articleDate)
-        val metadata = source.parent as LinearLayout
-        val viewportTop = metadata.bottom + (metadata.layoutParams as LinearLayout.LayoutParams).bottomMargin
+        val header = title.parent.parent as? ScrollView
+        val viewportTop = header?.bottom ?: -1
         val measurements = "root=${root.width / density}x${root.height / density}dp, " +
             "title=${title.height / density}dp/${title.lineCount} lines, source=${source.height / density}dp, " +
-            "date=${date.height / density}dp, webMeasured=${view.measuredWidth / density}x${view.measuredHeight / density}dp, " +
+            "date=${date.height / density}dp, header=${header?.height}, webMeasured=${view.measuredWidth / density}x${view.measuredHeight / density}dp, " +
             "viewportTop=${viewportTop / density}dp"
         println("Reader layout: $measurements")
         assertEquals(2f, activity.resources.configuration.fontScale)
@@ -276,15 +305,48 @@ class ArticleDetailSecurityTest {
         assertTrue(measurements, viewportTop > 0)
         assertEquals(measurements, root.height, viewportTop + view.measuredHeight)
         assertEquals(android.view.View.VISIBLE, view.visibility)
-        assertTrue(measurements, title.lineCount <= 2)
-        assertEquals(2, title.maxLines)
-        for (text in listOf(source, date)) {
-            assertEquals(1, text.maxLines)
-            assertEquals(1, text.lineCount)
-        }
-        for (text in listOf(title, source, date)) assertEquals(android.text.TextUtils.TruncateAt.END, text.ellipsize)
-        assertTrue("Title must actually be ellipsized", title.layout.getEllipsisCount(title.lineCount - 1) > 0)
-        assertTrue("Source must actually be ellipsized", source.layout.getEllipsisCount(0) > 0)
+        assertTrue(measurements, header != null)
+        assertTrue(measurements, header!!.height <= root.height * 0.4f)
+        assertTrue(measurements, header.getChildAt(0).height > header.height)
+        assertTrue(measurements, title.lineCount > 2)
+    }
+
+    @Test
+    @Config(qualifiers = "w392dp-h791dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun longPortraitHeaderIsScrollableAndLeavesReaderViewportAtDoubleFontScale() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        article = article.copy(title = "A very long article headline ".repeat(100), pubDate = 1700000000000L)
+        coEvery { repository.getFeedById(3) } returns Feed(
+            id = 3,
+            name = "A very long source name ".repeat(100),
+            url = "https://example.org/rss"
+        )
+        val c = launch()
+        val view = web(c)
+        awaitLoad(view)
+        c.visible()
+        val activity = c.get()
+        val root = activity.findViewById<android.view.View>(R.id.root)
+        val density = activity.resources.displayMetrics.density
+        val width = (392 * density).toInt()
+        val height = (791 * density).toInt()
+        root.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, width, height)
+        val title = activity.findViewById<TextView>(R.id.articleTitle)
+        val header = title.parent.parent as? ScrollView
+        val measurements = "root=${root.width}x${root.height}, header=${header?.height}, " +
+            "measuredWeb=${view.measuredWidth}x${view.measuredHeight}, titleLines=${title.lineCount}"
+
+        assertTrue("Pathological portrait headers must scroll: $measurements", header != null)
+        assertTrue(measurements, header!!.height <= root.height * 0.4f)
+        assertTrue(measurements, header.getChildAt(0).height > header.height)
+        assertTrue(measurements, view.measuredHeight >= 200 * density)
+        assertTrue(measurements, title.lineCount > 2)
+        assertEquals(View.VISIBLE, view.visibility)
     }
 
     @Test fun destructionStopsDetachesAndDestroysWebView() {
@@ -388,5 +450,28 @@ class ArticleDetailSecurityTest {
         assertEquals("Article title", c.get().findViewById<TextView>(R.id.articleTitle).text.toString())
         c.get().onBackPressedDispatcher.onBackPressed()
         assertTrue(c.get().isFinishing)
+    }
+
+    @Test fun externalDestinationIsLabelledAndOpensItsOwnTarget() {
+        article = article.copy(externalUrl = "https://elsewhere.example/post?a=1")
+        val c = launch(); awaitLoad(web(c))
+        val notice = c.get().findViewById<TextView>(R.id.externalNotice)
+        assertEquals(android.view.View.VISIBLE, notice.visibility)
+        assertTrue("host must be shown, was: ${notice.text}", notice.text.toString().contains("elsewhere.example"))
+        assertFalse("the notice labels the destination, it does not dump the url",
+            notice.text.toString().contains("/post?a=1"))
+        notice.performClick()
+        val started = shadowOf(c.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started?.action)
+        assertEquals("https://elsewhere.example/post?a=1", started?.dataString)
+    }
+
+    @Test fun absentOrDuplicateExternalDestinationLeavesTheNoticeHidden() {
+        listOf(null, "", article.link).forEach { external ->
+            article = article.copy(externalUrl = external)
+            val c = launch(); awaitLoad(web(c))
+            assertEquals("externalUrl=$external", android.view.View.GONE,
+                c.get().findViewById<TextView>(R.id.externalNotice).visibility)
+        }
     }
 }

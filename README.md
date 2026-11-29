@@ -6,6 +6,12 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 
 ### Main Features
 - **Feed Management**: Add, edit, and delete RSS feeds
+- **Feed Formats**: RSS 2.0, Atom, RDF and JSON Feed 1.1, including JSON Feed attachments and
+  `external_url` items, which are labelled as external destinations rather than the article itself
+- **Conditional Requests**: `ETag` and `Last-Modified` validators are stored per feed and re-sent, so an
+  unchanged feed answers `304`; `429`/`503` wait for `Retry-After` and retry once
+- **Full Article Text**: When a feed publishes only a summary, the reader extraction can pull the article
+  body from the page, sanitize it, and store it separately for offline re-reading (per-feed option)
 - **Categories**: Organize feeds into categories
 - **Article List**: View articles sorted by date (newest/oldest)
 - **Navigation drawer**: Every subscribed feed plus All, Unread, Favorites, Favorite Feeds, categories and uncategorized articles, each feed carrying its unread count
@@ -34,6 +40,7 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
   - Manual cleanup of read articles
 - **Feed Settings** (per feed):
   - WiFi-only update
+  - Retrieve full article text (used when the feed publishes no article body)
 - **Offline reading**:
   - Explicit "Download for Offline" per article for its linked images and media
   - Bounded per-file and total download quotas with a visible usage statistic
@@ -42,8 +49,7 @@ A comprehensive RSS feed reader for Android with support for categories, dark mo
 
 ### Not in 1.0
 
-Full-text extraction is not exposed in the UI in this build. Dedicated large-width tablet layouts are
-not part of 1.0.
+Dedicated large-width tablet layouts are not part of 1.0.
 
 ### Technical Features
 - **Database**: Room database for local storage
@@ -59,7 +65,7 @@ not part of 1.0.
 ## Installation
 
 1. Clone the repository
-2. Open in Android Studio (JDK 17)
+2. Open in Android Studio (JDK 21; the unit tests need a Java 21 test JVM to run the API 36 image)
 3. Sync Gradle files
 4. Build and run
 
@@ -101,8 +107,9 @@ app/
 
 - AndroidX libraries (AppCompat, Lifecycle, WorkManager, Room, RecyclerView)
 - Material Components
-- OkHttp (HTTPS transport)
-- Jsoup (HTML sanitizing)
+- OkHttp (HTTPS transport, conditional requests)
+- kotlinx-serialization (JSON Feed documents)
+- Jsoup (reader extraction and HTML sanitizing)
 - Room Database
 - Glide (bounded, size-capped image loading)
 
