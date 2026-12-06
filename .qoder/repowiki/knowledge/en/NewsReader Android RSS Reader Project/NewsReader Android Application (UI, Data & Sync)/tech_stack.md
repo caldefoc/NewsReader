@@ -1,0 +1,1 @@
+Kotlin + AndroidX (AppCompat, Material, Navigation, Lifecycle/ViewModel, Room 2.6.1, WorkManager 2.8.1, Glide 4.15.1, OkHttp 4.12.0, Jsoup 1.16.1, kotlinx-serialization-json 1.6.3, Espresso + Robolectric 4.16.1 + Mockk for tests). Compiled to Java 8 bytecode with coreLibraryDesugaring; minSdk 21, targetSdk 36.

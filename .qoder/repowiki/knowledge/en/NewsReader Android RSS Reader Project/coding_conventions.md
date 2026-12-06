@@ -1,0 +1,2 @@
+- Dependency and plugin versions are declared centrally in the root `build.gradle` and inherited by the app module rather than repeated per-module.
+- All external repositories are declared only in the root `settings.gradle` under `dependencyResolutionManagement`, enforced by `RepositoriesMode.FAIL_ON_PROJECT_REPOS`.

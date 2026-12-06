@@ -1,0 +1,37 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en-US
+branch: main
+nodes_managed: true
+exported_at: "2026-11-30T00:50:17Z"
+modules:
+    "":
+        dir_name: NewsReader Android RSS Reader Project
+        title: NewsReader Android RSS Reader Project
+        scope:
+            - README.md
+            - NewsReader-Release-Readiness-Analysis.md
+            - rss_app_spec.txt
+            - build.gradle
+            - settings.gradle
+            - gradle.properties
+            - gradlew.bat
+            - gradle/
+            - .github/
+            - .gitignore
+            - CHANGELOG.md
+            - gradlew
+        source_files: []
+        children:
+            - app_main
+        depends_on: []
+        related_to: []
+    app_main:
+        dir_name: NewsReader Android Application (UI, Data & Sync)
+        title: NewsReader Android Application (UI, Data & Sync)
+        scope:
+            - app/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []

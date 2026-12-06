@@ -1,0 +1,1 @@
+The NewsReader Android app: a Kotlin/Room RSS reader with MVVM UI, background WorkManager sync, OPML import/export, and article downloading.

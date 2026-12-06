@@ -1,0 +1,7 @@
+Single `com.newsreader` application module built as an Android application (`com.android.application`) with `NewsReaderApplication` as the process entry point. Internal layering is vertical:
+- `ui/` — Activities/Fragments/ViewModels using ViewBinding + LiveData/Flow; `MainActivity` drives the drawer + RecyclerView, `ArticleDetailActivity` renders content, dialog subpackage holds add/edit dialogs.
+- `service/` — feed parsing (RSS via Jsoup, JSON Feed via kotlinx-serialization), `RssSyncService` orchestrates per-feed fetches, `NotificationService`, `OpmlManager`, and `reader/` HTML sanitization/readability extraction.
+- `data/` — Room entities in `model/`, DAOs in `dao/`, `NewsReaderDatabase` (schema versioned under `schemas/`), `repository/NewsRepository` as the single data facade exposing Flow-based queries, `remote/FeedFetcher` for OkHttp calls, `prefs/SettingsRepository`, and `download/DownloadStore` for persisted downloads.
+- `work/` — WorkManager wrappers (`RssSyncWorker`, `CleanupWorker`, `DownloadWorker`) plus `SyncScheduler`/`DownloadScheduler` that reconcile periodic jobs on launch rather than in `Application.onCreate`.
+- `receiver/BootReceiver` triggers startup work after boot.
+Dependency direction is strictly ui → service/data → room/network; the repository is the only boundary between UI/service code and Room DAOs. Tests mirror this layout under `test/` (unit) and `androidTest/` (instrumentation).

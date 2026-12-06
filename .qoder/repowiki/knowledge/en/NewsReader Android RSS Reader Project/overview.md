@@ -1,0 +1,1 @@
+Gradle-rooted Android project that builds the NewsReader app module, centralizing Kotlin/AGP versions, repositories, and Gradle configuration for a single-Android-module codebase.

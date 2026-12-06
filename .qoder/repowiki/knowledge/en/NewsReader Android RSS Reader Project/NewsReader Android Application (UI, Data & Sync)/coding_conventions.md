@@ -1,0 +1,6 @@
+- Data flows from Room DAOs through `NewsRepository` as `Flow<T>` lists; UI layers collect these flows inside `lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { ... } }` blocks.
+- Background I/O (network, disk, DB writes) is dispatched off the main thread with `withContext(Dispatchers.IO)` before any suspend work in services like `RssSyncService.syncFeed`.
+- Multi-step database mutations go through `repository.withTransaction { ... }`, which delegates to `RoomDatabase.withTransaction` when a real database handle is present and runs inline in unit tests over mocked DAOs.
+- Network errors are surfaced as typed values (`SyncResult`, `FeedSyncOutcome.Failed`, `FeedFetchException`) rather than thrown exceptions, so batch sync continues across feeds and callers can distinguish transient vs permanent failures.
+- User-facing strings, colors, drawables and layouts live in `res/` XML resources referenced by id; no hard-coded text appears in Kotlin except for internal log messages.
+- Versioned Room schemas are kept as JSON files under `app/schemas/...` and exposed to instrumentation tests via `sourceSets.androidTest.assets.srcDirs += files("$projectDir/schemas")`.

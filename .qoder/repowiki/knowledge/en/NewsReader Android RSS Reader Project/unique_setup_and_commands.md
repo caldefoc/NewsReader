@@ -1,0 +1,1 @@
+`./gradlew clean` deletes the root `buildDir`; the project uses the Gradle Wrapper (`gradlew` / `gradlew.bat`) so no local Gradle installation is required.

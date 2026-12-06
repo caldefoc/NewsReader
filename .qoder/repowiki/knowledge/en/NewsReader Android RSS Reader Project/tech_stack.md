@@ -1,0 +1,1 @@
+Gradle with Android Gradle Plugin 8.13.0 and Kotlin 2.0.21 (including the Kotlin serialization compiler plugin); AndroidX enabled with Jetifier disabled.

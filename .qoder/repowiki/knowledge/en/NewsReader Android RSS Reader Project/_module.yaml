@@ -1,0 +1,19 @@
+schema_version: 1
+module_path: ""
+title: NewsReader Android RSS Reader Project
+scope:
+    - README.md
+    - NewsReader-Release-Readiness-Analysis.md
+    - rss_app_spec.txt
+    - build.gradle
+    - settings.gradle
+    - gradle.properties
+    - gradlew.bat
+    - gradle/
+    - .github/
+    - .gitignore
+    - CHANGELOG.md
+    - gradlew
+source_files: []
+depends_on: []
+related_to: []
