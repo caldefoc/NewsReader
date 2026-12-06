@@ -29,9 +29,8 @@ The releases are laid out the way [Obtainium](https://github.com/ImranR98/Obtain
 2. Paste `https://github.com/caldefoc/NewsReader`.
 3. Pick the `NewsReader-*.apk` asset when asked; leave the rest at the defaults.
 
-Obtainium then polls the releases and offers each new version. The repository has to be public for
-the unauthenticated release lookup to work — a private repository needs a GitHub token configured in
-Obtainium's settings.
+Obtainium then polls the releases and offers each new version; no token or login is needed for a
+public repository.
 
 Because updates are matched by `versionCode`, every release has to raise it in `app/build.gradle`
 before the build that ships.
@@ -173,7 +172,17 @@ GitHub Actions workflow (`.github/workflows/android.yml`) runs the unit suites, 
 
 ## License
 
-This project is open source and available for use.
+Copyright (C) 2026 CaldeFoc
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License as published by the Free Software Foundation, **version 3 only** — not "or any
+later version".
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The full text is in
+[LICENSE](LICENSE).
+
+The licence covers the source code. It grants no rights to the CaldeFoc name or marks.
 
 ## Contributing
 
