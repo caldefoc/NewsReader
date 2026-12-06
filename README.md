@@ -1,154 +1,175 @@
-# News Reader - Android RSS Reader
+# News Reader
 
-A comprehensive RSS feed reader for Android with support for categories, dark mode, and more.
+An RSS/Atom/JSON Feed reader for Android that keeps subscriptions, article history, and offline
+reading on the device. No account, no server, no analytics.
+
+- **Package:** `com.newsreader`
+- **Version:** 1.0 (versionCode 1)
+- **Android:** 5.0 (API 21) and up, built against API 36
+
+## Install
+
+### Download the APK
+
+Grab the signed APK from the [latest release](../../releases/latest):
+
+```
+https://github.com/caldefoc/NewsReader/releases/latest
+```
+
+Download `NewsReader-v1.0.apk` and open it on the device. Android will ask you to allow installing
+from this source the first time. Updates install over the top and keep your database, as long as the
+APK is signed with the same key.
+
+### Obtainium
+
+The releases are laid out the way [Obtainium](https://github.com/ImranR98/Obtainium) expects:
+
+1. In Obtainium, tap **Add App**.
+2. Paste `https://github.com/caldefoc/NewsReader`.
+3. Pick the `NewsReader-*.apk` asset when asked; leave the rest at the defaults.
+
+Obtainium then polls the releases and offers each new version. The repository has to be public for
+the unauthenticated release lookup to work — a private repository needs a GitHub token configured in
+Obtainium's settings.
+
+Because updates are matched by `versionCode`, every release has to raise it in `app/build.gradle`
+before the build that ships.
+
+### Build from source
+
+```bash
+git clone https://github.com/caldefoc/NewsReader.git
+cd NewsReader
+./gradlew assembleDebug        # debug APK, no signing keys needed
+./gradlew assembleRelease      # signed release APK, needs keystore.properties (below)
+```
+
+JDK 21 is required (the unit tests need a Java 21 test JVM for the API 36 Robolectric image). An
+untracked `keystore.properties` in the repository root supplies the release signing key:
+
+```properties
+storeFile=/absolute/path/to/release.jks
+storePassword=…
+keyAlias=…
+keyPassword=…
+```
+
+The same values can come from `NEWSREADER_KEYSTORE_FILE`, `NEWSREADER_KEYSTORE_PASSWORD`,
+`NEWSREADER_KEY_ALIAS`, and `NEWSREADER_KEY_PASSWORD`. Without them the release build type has an
+empty signing config: Gradle still produces a bundle, but not an installable one. Neither the
+keystore nor the properties file is committed.
 
 ## Features
 
-### Main Features
-- **Feed Management**: Add, edit, and delete RSS feeds
-- **Feed Formats**: RSS 2.0, Atom, RDF and JSON Feed 1.1, including JSON Feed attachments and
-  `external_url` items, which are labelled as external destinations rather than the article itself
-- **Conditional Requests**: `ETag` and `Last-Modified` validators are stored per feed and re-sent, so an
-  unchanged feed answers `304`; `429`/`503` wait for `Retry-After` and retry once
-- **Full Article Text**: When a feed publishes only a summary, the reader extraction can pull the article
-  body from the page, sanitize it, and store it separately for offline re-reading (per-feed option)
-- **Categories**: Organize feeds into categories
-- **Article List**: View articles sorted by date (newest/oldest)
-- **Navigation drawer**: Every subscribed feed plus All, Unread, Favorites, Favorite Feeds, categories and uncategorized articles, each feed carrying its unread count
-- **Search**: Title and body text search combined with the selected feed/category and read/favorite filter, evaluated in one Room query
-- **Bulk actions**: Mark all articles read, or mark a single feed's articles read from its drawer row
-- **Feed favorites**: Star feeds to build a Favorite Feeds view, separate from starred articles
-- **Article Detail**: Sanitized article text with images and hyperlinks
-- **Read/Unread**: Mark articles as read or unread
-- **Favorites**: Star articles for quick access
-- **Sharing**: Share article titles and links to other apps
-- **External Browser**: Open article links in the device browser
+### Feeds and categories
 
-### Settings & Preferences
-- **Dark/Light Mode**: Toggle between themes
-- **OPML Import/Export**: Import and export feed lists through the system file picker
-- **Update Settings**: 
-  - Update interval (15 min to 24 hours)
-  - Update on app start
-  - WiFi-only updates
-- **Notifications**: 
-  - Enable/disable local notifications
-  - Sound and vibration are managed in Android's notification settings
-- **Cache Management**:
-  - Keep read items (1 day to 4 weeks or never)
-  - Keep favorited items
-  - Manual cleanup of read articles
-- **Feed Settings** (per feed):
-  - WiFi-only update
-  - Retrieve full article text (used when the feed publishes no article body)
-- **Offline reading**:
-  - Explicit "Download for Offline" per article for its linked images and media
-  - Bounded per-file and total download quotas with a visible usage statistic
-  - Size-capped image cache with a clear placeholder for images that are not cached
-  - "Remove Downloads" clears files, the image cache, and download records without touching read state
+- RSS 2.0, Atom, RDF, and JSON Feed 1.1, including JSON Feed attachments and `external_url` items
+  (labelled as external destinations rather than presented as the article itself)
+- Per-feed conditional requests: `ETag` and `Last-Modified` are stored and re-sent, so an unchanged
+  feed answers `304`; `429`/`503` wait for `Retry-After` and retry once
+- Categories, feed favorites, per-feed Wi-Fi-only refresh
+- OPML import and export through the system file picker (no storage permission)
 
-### Not in 1.0
+### Reading
 
-Dedicated large-width tablet layouts are not part of 1.0.
+- Sanitized article HTML — scripts and embedded frames are stripped, links open in the device browser
+- Optional full-text extraction: when a feed publishes only a summary, the article page is fetched,
+  the main text extracted on device, sanitized, and stored separately from the feed's own summary
+- Read/unread state, favorites, sharing, sorting newest/oldest, and combined filters
+  (all / unread / favorites) that stay inside the current feed or category selection
+- Title and body search evaluated as a single Room query
+- Bulk actions: mark everything read, or just one feed from its drawer row
+- Navigation drawer listing every feed with its unread count, plus All / Unread / Favorites /
+  Favorite Feeds / categories / uncategorized
 
-### Technical Features
-- **Database**: Room database for local storage
-- **Material Design**: Modern UI following Material Design guidelines
-- **Toolchain**: compileSdk/targetSdk 36, minSdk 21 with core library desugaring
+### Offline
 
-## Requirements
+- Explicit **Download for Offline** per article, for the images and playable media that article
+  already links to — feed sync never queues a file on its own
+- Bounded downloads: per-file ceiling, total ceiling, per-article file count. A file that would
+  breach one is deleted and the reason recorded rather than truncated
+- Size-capped image cache with a labelled placeholder for anything not cached
+- Offline, the list and reader keep working from stored data; downloaded audio/video open in the
+  device's own player through a `FileProvider` grant limited to that launch
+- **Remove Downloads** clears files, records, and the image cache without touching read state
 
-- Android 5.0 (API 21) or higher
-- Internet connection for fetching feeds
-- No storage permission needed: OPML import/export goes through the system file picker (Storage Access Framework)
+### Background work and notifications
 
-## Installation
+- WorkManager refreshes on the chosen interval (15 min to 24 h), honours Wi-Fi-only, and is
+  reconciled on app start and after reboot
+- Local notifications, deep-linking to the feed that produced them, behind the Android 13+ permission
+- Daily cleanup of old read articles, also runnable by hand; favorites can be kept
 
-1. Clone the repository
-2. Open in Android Studio (JDK 21; the unit tests need a Java 21 test JVM to run the API 36 image)
-3. Sync Gradle files
-4. Build and run
+### Settings
 
-## Usage
+- Light/dark theme, update interval, update on app start, Wi-Fi-only
+- Cache retention (1 day to 4 weeks, or never), keep favorites, manual cleanup
+- Per-feed full-text retrieval and Wi-Fi-only overrides
 
-1. **Add Feeds**: Go to Settings → Manage Feeds, then tap + and enter the feed name and URL
-2. **Create Categories**: Go to Settings → Manage Categories
-3. **Assign Feeds to Categories**: Edit a feed and select a category
-4. **Read Articles**: Tap on any article to view its content
-5. **Mark as Read**: Articles are automatically marked as read when opened
-6. **Favorite Articles**: Tap the star icon on any article
-7. **Navigate**: Open the drawer to pick a feed, category, favorite feed, or the all/unread/favorites views
-8. **Search**: Use the toolbar search to match titles and article text within the current selection
-9. **Filter Articles**: Use the filter chips (All, Unread, Favorites, Newest, Oldest)
-10. **Mark All Read**: Use the overflow menu for everything, or a feed's drawer row for just that feed
-11. **Refresh**: Use the refresh button in the menu to fetch new articles
+Not in 1.0: dedicated large-width tablet layouts.
 
-## Project Structure
+## Permissions
 
-```
-app/
-├── src/main/
-│   ├── java/com/newsreader/
-│   │   ├── data/
-│   │   │   ├── dao/          # Room DAOs
-│   │   │   ├── database/     # Database setup
-│   │   │   ├── model/        # Data models
-│   │   │   ├── prefs/        # Typed preference access
-│   │   │   ├── remote/       # HTTPS feed transport
-│   │   │   └── repository/   # Repository pattern
-│   │   ├── receiver/         # Broadcast receivers
-│   │   ├── service/          # RSS parsing, sync, notifications, reader sanitizing
-│   │   ├── ui/               # Activities, fragments, adapters, dialogs
-│   │   └── work/             # WorkManager scheduling and cleanup
-│   └── res/                  # Resources (layouts, strings, etc.)
-```
+| Permission | Why |
+|---|---|
+| `INTERNET` | Fetching feeds and, on request, article pages and offline media |
+| `ACCESS_NETWORK_STATE` | Distinguishing "offline" from "fetch failed", and honouring Wi-Fi-only |
+| `RECEIVE_BOOT_COMPLETED` | Re-arming the sync schedule after a reboot |
+| `POST_NOTIFICATIONS` (API 33+) | The app's own new-article notifications |
 
-## Dependencies
+Cleartext HTTP is blocked: feeds are fetched over HTTPS only, with redirect limits and
+response-size caps.
 
-- AndroidX libraries (AppCompat, Lifecycle, WorkManager, Room, RecyclerView)
-- Material Components
-- OkHttp (HTTPS transport, conditional requests)
-- kotlinx-serialization (JSON Feed documents)
-- Jsoup (reader extraction and HTML sanitizing)
-- Room Database
-- Glide (bounded, size-capped image loading)
+## Privacy
 
-## Building and releasing
-
-```bash
-./gradlew testDebugUnitTest lintDebug assembleDebug
-./gradlew lintRelease bundleRelease
-```
-
-Release shrinking and resource shrinking are enabled for the release build type. Signing credentials
-are read from environment variables or an untracked `keystore.properties` in the repository root:
-
-- `NEWSREADER_KEYSTORE_FILE`
-- `NEWSREADER_KEYSTORE_PASSWORD`
-- `NEWSREADER_KEY_ALIAS`
-- `NEWSREADER_KEY_PASSWORD`
-
-The equivalent `keystore.properties` keys are `storeFile`, `storePassword`, `keyAlias`, and
-`keyPassword`. Neither the keystore nor the properties file is committed. Without them, the release
-bundle is produced unsigned; the owner signs it for Play upload.
-
-## Privacy notes
-
-- The app contains no analytics, advertising, crash-reporting, or attribution SDKs. Feed and article
-  requests go directly to the addresses the user adds, over HTTPS; cleartext HTTP is blocked.
-- OPML exports contain your feed subscriptions only, never article history. Feed URLs can embed
-  credentials or query tokens, and those appear verbatim in exported OPML files.
+- No analytics, advertising, crash-reporting, or attribution SDKs. Requests go straight to the
+  addresses the user adds.
+- OPML exports contain feed subscriptions only, never article history — but feed URLs can embed
+  credentials or query tokens, and those appear verbatim in the exported file.
 - Android cloud backup and device transfer include the app database (`newsreader_database`, article
-  history included) and the settings files `com.newsreader_preferences.xml`, `sync_notifications.xml`,
-  and the legacy `settings.xml`. Anything in those files, including credential-bearing feed URLs,
-  travels with the backup.
-- Backups are handled by Android's backup transport; the app does not add its own encryption.
+  history included) and the settings files. Anything in them, including credential-bearing feed
+  URLs, travels with the backup.
 - The full policy shipped in the About screen is in [docs/privacy-policy.md](docs/privacy-policy.md).
 
-## Changelog
+## Project structure
 
-See [CHANGELOG.md](CHANGELOG.md). Play listing drafts live in
-[docs/play-store-listing.md](docs/play-store-listing.md).
+```
+app/src/main/java/com/newsreader/
+├── data/
+│   ├── dao/          # Room DAOs
+│   ├── database/     # Database setup and migrations (schema v10)
+│   ├── model/        # Entities
+│   ├── prefs/        # Typed preference access
+│   ├── remote/       # HTTPS feed transport
+│   └── repository/   # Repository layer
+├── receiver/         # Boot receiver that re-arms the schedule
+├── service/          # Parsing, sync, notifications, reader extraction/sanitizing
+├── ui/               # Activities, ViewModels, adapters, dialogs
+└── work/             # WorkManager scheduling, cleanup, downloads
+```
+
+Kotlin + classic Views (no Compose), MVVM with a repository layer over Room. Toolchain: Gradle 8.13,
+AGP 8.13.0, Kotlin 2.0.21, JDK 21, minSdk 21 with core library desugaring.
+
+## Documentation
+
+- [CHANGELOG.md](CHANGELOG.md) — release notes per version
+- [.qoder/repowiki](.qoder/repowiki) — generated architecture/API reference for the whole app,
+  entry point at [Project Overview](.qoder/repowiki/en/content/Project%20Overview.md)
+- [docs/play-store-listing.md](docs/play-store-listing.md) — Play listing drafts
+- [docs/privacy-policy.md](docs/privacy-policy.md) — privacy policy as shipped in the app
+
+## Testing
+
+```bash
+./gradlew testDebugUnitTest    # JVM suites: parsing, sync, reader, downloads, navigation
+./gradlew lintDebug            # lint; release builds abort on lint errors
+```
+
+Instrumented tests under `app/src/androidTest` need a device or emulator and are not run in CI. The
+GitHub Actions workflow (`.github/workflows/android.yml`) runs the unit suites, lint, and
+`assembleDebug` on every push and pull request, plus an unsigned `bundleRelease` configuration check.
 
 ## License
 
@@ -156,4 +177,5 @@ This project is open source and available for use.
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome — open an issue or send a pull request. Please keep the unit suites and
+`lintDebug` green.
